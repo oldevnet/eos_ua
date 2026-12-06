@@ -1,2 +1,2 @@
 # eos_ua
-Power outage schedules in Ukraine
+Electricity Outage Schedule – Ukraine
