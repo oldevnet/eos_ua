@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 🔌 GPV VOE Вінниця - Dual-Source Parser (HTML + Playwright DOM)
-Одночасно опитує основне та резервне джерела, зберігає кеш станів у data/sources_cache.json,
+Одночасно опитує основне та резервне джерела, зберігає кеш станів у data/sources_cache_vinnytsia.json,
 а результуючий графік → data/Vinnytsiaoblenerho.json
 """
 import json
@@ -44,7 +44,7 @@ QUEUE_TO_GPV = {k: f"GPV{k}" for k in QUEUE_MAPPING}
 ALL_QUEUE_KEYS = list(QUEUE_MAPPING)
 KYIV_TZ = timezone(timedelta(hours=2))
 OUTPUT_FILE = "data/Vinnytsiaoblenerho.json"
-SOURCES_CACHE_FILE = "data/sources_cache.json"
+SOURCES_CACHE_FILE = "data/sources_cache_vinnytsia.json"
 
 PRESET_TIME_ZONE = {
     str(i): [f"{i-1:02d}-{i:02d}", f"{i-1:02d}:00", f"{i:02d}:00"]
@@ -296,7 +296,7 @@ def save_sources_cache(cache):
 
 def pick_best_slots(sources_slots, prev_merged_slots, prev_per_source):
     """
-    Зіставляє два джерела з їхніми попередніми станами із data/sources_cache.json:
+    Зіставляє два джерела з їхніми попередніми станами із data/sources_cache_vinnytsia.json:
     1. Якщо обидва джерела доступні, мають відключення і ЗБІГАЮТЬСЯ між собою — це 100% актуальний графік.
     2. Якщо одне з джерел оновилося відносно свого попереднього стану (або з'явилося вперше для цієї дати)
        і відрізняється від поточного JSON — беремо його першим.
