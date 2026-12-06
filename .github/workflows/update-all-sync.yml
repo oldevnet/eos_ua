@@ -1,0 +1,16 @@
+name: 🧾 Orchestrator Sync All Regions
+
+on:
+  schedule:
+    - cron: '1,11,21,31,41,51 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  vinnytsia:
+    uses: ./.github/workflows/update-all-sync-vinnytsia.yml
+
+  kirovohrad:
+    uses: ./.github/workflows/update-all-sync-kirovohrad.yml
