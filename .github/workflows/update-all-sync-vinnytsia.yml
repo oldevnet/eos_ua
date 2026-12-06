@@ -1,0 +1,87 @@
+name: 🔌 Update Vinnytsia Data & Images
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+concurrency:
+  group: update-vinnytsia-data
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  update-all:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: 🐍 Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: 📦 Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install requests beautifulsoup4 lxml playwright matplotlib numpy pillow
+          playwright install chromium
+
+      - name: 🔄 Parse Dual-Source Data (scripts/parser_vinnytsia.py)
+        env:
+          SOURCE_MAIN_URL: ${{ secrets.SOURCE_MAIN_URL }}
+          SOURCE_RESERVE_URL: ${{ secrets.SOURCE_RESERVE_URL }}
+        run: |
+          mkdir -p data
+          echo "🚀 Running scripts/parser_vinnytsia.py..."
+          python scripts/parser_vinnytsia.py
+          echo "✅ JSON ready: data/Vinnytsiaoblenerho.json"
+          ls -la data/
+
+      - name: 🖼️ Generate Images from New Data
+        run: |
+          JSON_FILE="data/Vinnytsiaoblenerho.json"
+          OUT_DIR="images/Vinnytsiaoblenerho"
+          
+          echo "🎨 Starting image generation..."
+          mkdir -p "$OUT_DIR"
+          
+          if [ -f "scripts/render_png_vinnytsia.py" ]; then
+            echo "📊 Rendering per-queue charts..."
+            python scripts/render_png_vinnytsia.py --json "$JSON_FILE" --out "$OUT_DIR"
+          fi
+          
+          if [ -f "scripts/render_png_all_today_vinnytsia.py" ]; then
+            echo "📊 Rendering TODAY overview..."
+            python scripts/render_png_all_today_vinnytsia.py --json "$JSON_FILE" --out "$OUT_DIR"
+          fi
+          
+          if [ -f "scripts/render_png_all_tomorrow_vinnytsia.py" ]; then
+            echo "📊 Rendering TOMORROW overview..."
+            python scripts/render_png_all_tomorrow_vinnytsia.py --json "$JSON_FILE" --out "$OUT_DIR"
+          fi
+
+      - name: 📤 Commit & Push All Changes
+        run: |
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
+          
+          # Додаємо чистий JSON та кеш джерел (data/sources_cache.json)
+          git add data/ || echo "No data changes"
+          
+          # Додаємо картинки та папку hash зі станами рендерерів
+          mkdir -p images/Vinnytsiaoblenerho
+          git add images/Vinnytsiaoblenerho/
+          
+          # Коміт тільки при змінах
+          if ! git diff --quiet --cached; then
+            git commit -m "🔄 Sync(vinnytsia): Data & Images [$(TZ='Europe/Kyiv' date +'%H:%M')]"
+            git pull --rebase origin "${{ github.ref_name }}"
+            git push origin "HEAD:${{ github.ref_name }}"
+            echo "✅ Pushed to ${{ github.ref_name }}!"
+          else
+            echo "ℹ️ No changes → Skip commit"
+          fi
