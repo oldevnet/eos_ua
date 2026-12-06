@@ -1,0 +1,57 @@
+name: 🔌 Update Kirovohrad Data & Images
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+concurrency:
+  group: update-kirovohrad-data
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  update-kirovohrad:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install requests beautifulsoup4 matplotlib
+
+      - name: Run Kirovohrad parser
+        run: python scripts/parser_kirovohrad.py
+
+      - name: Render individual group PNGs (Kirovohrad)
+        run: python scripts/render_png_kirovohrad.py --json data/Kirovohradoblenerho.json --out images/Kirovohradoblenerho
+
+      - name: Render all-groups today PNG (Kirovohrad)
+        run: python scripts/render_png_all_today_kirovohrad.py --json data/Kirovohradoblenerho.json --out images/Kirovohradoblenerho
+
+      - name: Render all-groups tomorrow PNG (Kirovohrad)
+        run: python scripts/render_png_all_tomorrow_kirovohrad.py --json data/Kirovohradoblenerho.json --out images/Kirovohradoblenerho
+
+      - name: Commit and push changes
+        run: |
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
+          git add data/ images/Kirovohradoblenerho/
+          if git diff --staged --quiet; then
+            echo "No changes to commit."
+            exit 0
+          fi
+          git commit -m "chore(kirovohrad): update GPV schedule and PNGs"
+          git pull --rebase origin "${{ github.ref_name }}"
+          git push origin "HEAD:${{ github.ref_name }}"
