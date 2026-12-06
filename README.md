@@ -1,6 +1,6 @@
 # ⚡ eos_ua — Electricity Outage Schedule – Ukraine
 
-![Banner](assets/banner.png)
+![Banner](assets/banner.jpeg)
 
 Масштабована система автоматичного парсингу та синхронізації графіків погодинних відключень електроенергії (ГПВ) регіональних операторів системи розподілу (обленерго) України на базі **GitHub Actions**.
 
