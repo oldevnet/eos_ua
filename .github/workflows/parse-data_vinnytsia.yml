@@ -1,0 +1,47 @@
+name: 🔄 Parse Vinnytsia Data
+
+on:
+  # schedule:
+    # - cron: '1,11,21,31,41,51 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  parse:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 🐍 Setup Python 3.11
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.11'
+
+      - name: 📦 Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install requests beautifulsoup4 lxml playwright
+          playwright install chromium
+
+      - name: 🔄 Parse Dual-Source Data
+        env:
+          SOURCE_MAIN_URL: ${{ secrets.SOURCE_MAIN_URL }}
+          SOURCE_RESERVE_URL: ${{ secrets.SOURCE_RESERVE_URL }}
+        run: |
+          mkdir -p data
+          python scripts/parser_vinnytsia.py
+
+      - name: 📤 Commit & Push JSON
+        run: |
+          git config --local user.email "action@github.com"
+          git config --local user.name "GitHub Action"
+          git add data/Vinnytsiaoblenerho.json data/sources_cache.json
+          if ! git diff --quiet --cached; then
+            git commit -m "🔄 Update JSON data [$(date +%H:%M)]"
+            git pull --rebase
+            git push
+          else
+            echo "ℹ️ No JSON changes"
+          fi
