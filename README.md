@@ -1,60 +1,39 @@
 # ⚡ eos_ua — Electricity Outage Schedule – Ukraine
 
+![Sync Status](https://img.shields.io/github/actions/workflow/status/ВЛАСНИК/eos_ua/orchestrator.yml?label=Orchestrator%20Sync&style=for-the-badge)
+![Regions](https://img.shields.io/badge/Regions-Vinnytsia%20%7C%20Kirovohrad-blue?style=for-the-badge)
+![Trigger](https://img.shields.io/badge/Trigger-External%20Cron%20%2F%20API-orange?style=for-the-badge)
+
 ![Banner](assets/banner.jpeg)
 
-Масштабована система автоматичного парсингу та синхронізації графіків погодинних відключень електроенергії (ГПВ) регіональних операторів системи розподілу (обленерго) України на базі **GitHub Actions**.
+Система автоматичного парсингу, оновлення та рендерингу графіків погодинних відключень електроенергії (ГПВ) для регіональних операторів системи розподілу України.
 
 ---
 
-## 🌍 Підтримувані регіони
-
-Система побудована за модульним принципом — список регіонів легко розширюється без зміни основної логіки:
+## 🌍 Активні регіони
 
 | Регіон | Оператор | Workflow | Статус |
 | :--- | :--- | :--- | :---: |
 | **Вінницька область** | АТ «Вінницяобленерго» | `update-all-sync-vinnytsia.yml` | 🟢 Активний |
 | **Кіровоградська область** | ПрАТ «Кіровоградобленерго» | `update-all-sync-kirovohrad.yml` | 🟢 Активний |
-| *Новий регіон...* | *Обленерго...* | `update-all-sync-<region>.yml` | ⚪ Планується |
 
 ---
 
-## ⚙️ Як це працює
+## ⚙️ Як працюють поточні скрипти та workflow
 
-1. **Зовнішній тригер (Cron):** зовнішній планувальник (наприклад, [cron-job.org](https://cron-job.org)) із заданим інтервалом надсилає `POST`-запит до GitHub API (`workflow_dispatch`).
-2. **Оркестратор (`Orchestrator Sync All Regions`):** головний workflow запускає паралельне або послідовне оновлення всіх підключених регіонів.
-3. **Парсинг та збереження:** кожен дочірній workflow отримує актуальні графіки з джерел обленерго та автоматично комітить оновлені дані у репозиторій.
+1. **Зовнішній запуск (Cron API):** зовнішній планувальник надсилає `POST`-запит до GitHub API (`workflow_dispatch`), ініціюючи головний оркестратор.
+2. **Оркестратор (`Orchestrator Sync All Regions`):** координує одночасний запуск регіональних процесів оновлення:
+   * `vinnytsia` — викликає `update-all-sync-vinnytsia.yml`
+   * `kirovohrad` — викликає `update-all-sync-kirovohrad.yml`
+3. **Парсинг та обробка даних:** скрипти опитують джерела обленерго, отримують актуальні черги та години відключень і приводять їх до структурованого формату.
+4. **Рендеринг графіків:** генератори формують візуальні зображення/картки графіків на основі спарсених розкладів.
+5. **Синхронізація з репозиторієм:** оновлені дані та зрендерені графіки автоматично зберігаються (комітяться) у гілку репозиторію.
 
 ---
 
-## 🚀 Запуск через зовнішній Cron API
-
-Для запуску синхронізації через зовнішній сервіс використовуйте наступні параметри запиту:
+## 🚀 Параметри запиту для зовнішнього Cron
 
 * **Method:** `POST`
 * **URL:**
   ```text
-  https://api.github.com/repos/ВЛАСНИК/eos_ua/actions/workflows/НАЗВА_ФАЙЛУ_ОРКЕСТРАТОРА.yml/dispatches
-  ```
-* **Headers:**
-  * `Accept`: `application/vnd.github+json`
-  * `Authorization`: `Bearer ВАШ_GITHUB_TOKEN` (з правом `Actions: Read and write`)
-  * `User-Agent`: `CronJob`
-* **Body (JSON):**
-  ```json
-  {
-    "ref": "main"
-  }
-  ```
-
----
-
-## ➕ Як додати новий регіон
-
-1. Створіть окремий workflow у директорії `.github/workflows/update-all-sync-<region>.yml`.
-2. Підключіть його у головному файлі оркестратора в секції `jobs`:
-   ```yaml
-   jobs:
-     new_region:
-       uses: ./.github/workflows/update-all-sync-<region>.yml
-   ```
-3. Закомітьте зміни у гілку `main` — при наступному виклику оркестратора новий регіон синхронізуватиметься автоматично.
+  [https://api.github.com/repos/ВЛАСНИК/eos_ua/actions/workflows/НАЗВА_ФАЙЛУ_ОРКЕСТРАТОРА.yml/dispatches](https://api.github.com/repos/ВЛАСНИК/eos_ua/actions/workflows/НАЗВА_ФАЙЛУ_ОРКЕСТРАТОРА.yml/dispatches)
