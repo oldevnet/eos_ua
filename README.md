@@ -38,5 +38,5 @@
   ```text
   [https://api.github.com/repos/ВЛАСНИК/eos_ua/actions/workflows/НАЗВА_ФАЙЛУ_ОРКЕСТРАТОРА.yml/dispatches](https://api.github.com/repos/ВЛАСНИК/eos_ua/actions/workflows/НАЗВА_ФАЙЛУ_ОРКЕСТРАТОРА.yml/dispatches)
 
-💬 Підтримка проєкту
-Приєднуйтесь до чату підтримки та обговорення в Telegram: [![Telegram Support](https://img.shields.io/badge/Telegram-Підтримка%20проєкту-2CA5E0?style=for-the-badge&logo=telegram&logoColor=white)](https://t.me/+1HnfitZGacg4Mzk6)
+💬 Підтримка проєкту<ик>
+Приєднуйтесь до чату підтримки та обговорення в Telegram:<br> [![Telegram Support](https://img.shields.io/badge/Telegram-Підтримка%20проєкту-2CA5E0?style=for-the-badge&logo=telegram&logoColor=white)](https://t.me/+1HnfitZGacg4Mzk6)
