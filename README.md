@@ -1,6 +1,6 @@
 # ⚡ eos_ua — Electricity Outage Schedule – Ukraine
 
-![Sync Status](https://img.shields.io/github/actions/workflow/status/ВЛАСНИК/eos_ua/update-all-sync.yml?label=Orchestrator%20Sync&style=for-the-badge)
+![Sync Status](https://img.shields.io/github/actions/workflow/status/oldevnet/eos_ua/update-all-sync.yml?label=Orchestrator%20Sync&style=for-the-badge)
 ![Regions](https://img.shields.io/badge/Regions-Vinnytsia%20%7C%20Kirovohrad-blue?style=for-the-badge)
 ![Trigger](https://img.shields.io/badge/Trigger-External%20Cron%20%2F%20API-orange?style=for-the-badge)
 
