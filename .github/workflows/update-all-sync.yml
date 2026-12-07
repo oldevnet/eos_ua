@@ -9,6 +9,8 @@ permissions:
 jobs:
   vinnytsia:
     uses: ./.github/workflows/update-all-sync-vinnytsia.yml
+    secrets: inherit
 
   kirovohrad:
     uses: ./.github/workflows/update-all-sync-kirovohrad.yml
+    secrets: inherit
