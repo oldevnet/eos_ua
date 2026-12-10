@@ -19,12 +19,34 @@
 
 ---
 
+## 🔗 Парсери інших регіонів України
+
+Якщо ви шукаєте графіки для інших областей, зверніть увагу на суміжні проєкти спільноти:
+
+* **[yaroslav2901/OE_OUTAGE_DATA](https://github.com/yaroslav2901/OE_OUTAGE_DATA)** — Черкасиобленерго, Чернігівобленерго, Хмельницькобленерго, Харківобленерго, Львівобленерго, Прикарпаттяобленерго, Полтаваобленерго, Рівнеобленерго, Тернопільобленерго, Закарпаттяобленерго, Запоріжжяобленерго, Житомиробленерго.
+* **[uapowerguardkit/outage-data-ua](https://github.com/uapowerguardkit/outage-data-ua)** — ДТЕК (Київ, Київська, Дніпропетровська та Одеська області).
+* **[szheliab/DNIPRO_CEK_PARSER](https://github.com/szheliab/DNIPRO_CEK_PARSER)** — Дніпро ЦЕК.
+
+---
+
+## 🔌 Сервіси, що використовують дані `eos_ua`
+
+Дані цього репозиторію вже інтегровані та використовуються в таких сервісах і проєктах:
+
+* **[СвітлоБот](https://svitlobot.in.ua/)** — моніторинг наявності електроенергії та сповіщення.
+* **[@DtekSchedulePowerOutSenderBot](https://t.me/DtekSchedulePowerOutSenderBot)** — Telegram-бот для сповіщень про графіки відключень.
+* **[ha-svitlo-yeah](https://github.com/ALERTua/ha-svitlo-yeah)** — інтеграція графіків відключень для Home Assistant.
+
+> 💡 **Відкритість даних:** Репозиторій відкритий для вільного використання сторонніми розробниками, ботами та сервісами моніторингу. Якщо ви інтегрували `eos_ua` у свій проєкт — повідомте в чаті підтримки або створіть Issue / Pull Request, щоб додати його до цього списку.
+
+---
+
 ## ⚙️ Як працюють поточні скрипти та workflow
 
 1. **Зовнішній запуск (Cron API):** зовнішній планувальник надсилає `POST`-запит до GitHub API (`workflow_dispatch`), ініціюючи головний оркестратор.
 2. **Оркестратор (`Orchestrator Sync All Regions`):** координує одночасний запуск регіональних процесів оновлення:
-   * `vinnytsia` — викликає `update-all-sync-vinnytsia.yml`
-   * `kirovohrad` — викликає `update-all-sync-kirovohrad.yml`
+   - `vinnytsia` — викликає `update-all-sync-vinnytsia.yml`
+   - `kirovohrad` — викликає `update-all-sync-kirovohrad.yml`
 3. **Парсинг та обробка даних:** скрипти опитують джерела обленерго, отримують актуальні черги та години відключень і приводять їх до структурованого формату.
 4. **Рендеринг графіків:** генератори формують візуальні зображення/картки графіків на основі спарсених розкладів.
 5. **Синхронізація з репозиторієм:** оновлені дані та зрендерені графіки автоматично зберігаються (комітяться) у гілку репозиторію.
@@ -33,10 +55,7 @@
 
 ## 🚀 Параметри запиту для зовнішнього Cron
 
-* **Method:** `POST`
-* **URL:**
+- **Method:** `POST`
+- **URL:**
   ```text
   [https://api.github.com/repos/ВЛАСНИК/eos_ua/actions/workflows/НАЗВА_ФАЙЛУ_ОРКЕСТРАТОРА.yml/dispatches](https://api.github.com/repos/ВЛАСНИК/eos_ua/actions/workflows/НАЗВА_ФАЙЛУ_ОРКЕСТРАТОРА.yml/dispatches)
-
-💬 Підтримка проєкту<br>
-Приєднуйтесь до чату підтримки та обговорення в Telegram:<br> [![Telegram Support](https://img.shields.io/badge/Telegram-Підтримка%20проєкту-2CA5E0?style=for-the-badge&logo=telegram&logoColor=white)](https://t.me/+1HnfitZGacg4Mzk6)
