@@ -23,9 +23,11 @@
 
 Якщо ви шукаєте графіки для інших областей, зверніть увагу на суміжні проєкти спільноти:
 
-* **[yaroslav2901/OE_OUTAGE_DATA](https://github.com/yaroslav2901/OE_OUTAGE_DATA)** — Черкасиобленерго, Чернігівобленерго, Хмельницькобленерго, Харківобленерго, Львівобленерго, Прикарпаттяобленерго, Полтаваобленерго, Рівнеобленерго, Тернопільобленерго, Закарпаттяобленерго, Запоріжжяобленерго, Житомиробленерго.
-* **[uapowerguardkit/outage-data-ua](https://github.com/uapowerguardkit/outage-data-ua)** — ДТЕК (Київ, Київська, Дніпропетровська та Одеська області).
-* **[szheliab/DNIPRO_CEK_PARSER](https://github.com/szheliab/DNIPRO_CEK_PARSER)** — Дніпро ЦЕК.
+| Репозиторій | Оператори / Регіони |
+| :--- | :--- |
+| **[yaroslav2901/OE_OUTAGE_DATA](https://github.com/yaroslav2901/OE_OUTAGE_DATA)** | Черкасиобленерго, Чернігівобленерго, Хмельницькобленерго, Харківобленерго, Львівобленерго, Прикарпаттяобленерго, Полтаваобленерго, Рівнеобленерго, Тернопільобленерго, Закарпаттяобленерго, Запоріжжяобленерго, Житомиробленерго |
+| **[uapowerguardkit/outage-data-ua](https://github.com/uapowerguardkit/outage-data-ua)** | ДТЕК (Київ, Київська, Дніпропетровська та Одеська області) |
+| **[szheliab/DNIPRO_CEK_PARSER](https://github.com/szheliab/DNIPRO_CEK_PARSER)** | Дніпро ЦЕК |
 
 ---
 
