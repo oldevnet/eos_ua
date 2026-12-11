@@ -18,3 +18,7 @@ jobs:
   volyn:
     uses: ./.github/workflows/update-all-sync-volyn.yml
     secrets: inherit
+    
+  sumy:
+    uses: ./.github/workflows/update-all-sync-sumy.yml
+    secrets: inherit
