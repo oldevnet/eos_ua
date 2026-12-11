@@ -1,0 +1,45 @@
+name: 🔄 Parse Volyn Data
+
+on:
+  # schedule:
+    # - cron: '1,11,21,31,41,51 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  parse:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 🐍 Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: 📦 Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tesseract-ocr tesseract-ocr-ukr
+          python -m pip install --upgrade pip
+          pip install requests opencv-python-headless numpy pytesseract
+
+      - name: 🔄 Parse Volyn Image API Data
+        run: |
+          mkdir -p data
+          python scripts/parser_volyn.py
+
+      - name: 📤 Commit & Push JSON
+        run: |
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
+          git add data/Volynoblenerho.json data/sources_cache_volyn.json
+          if ! git diff --quiet --cached; then
+            git commit -m "🔄 Update Volyn JSON data [$(TZ='Europe/Kyiv' date +%H:%M)]"
+            git pull --rebase
+            git push
+          else
+            echo "ℹ️ No JSON changes"
+          fi
