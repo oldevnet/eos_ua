@@ -1,0 +1,85 @@
+name: 🔌 Update Volyn Data & Images
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+concurrency:
+  group: update-volyn-data
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  update-all:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: 🐍 Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: 📦 Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tesseract-ocr tesseract-ocr-ukr
+          python -m pip install --upgrade pip
+          pip install requests opencv-python-headless numpy pytesseract matplotlib pillow
+
+      - name: 🔄 Parse Volyn Image API Data (scripts/parser_volyn.py)
+        run: |
+          mkdir -p data
+          echo "🚀 Running scripts/parser_volyn.py..."
+          python scripts/parser_volyn.py
+          echo "✅ JSON ready: data/Volynoblenerho.json"
+          ls -la data/
+
+      - name: 🖼️ Generate Images from New Data
+        run: |
+          JSON_FILE="data/Volynoblenerho.json"
+          OUT_DIR="images/Volynoblenerho"
+          
+          echo "🎨 Starting image generation..."
+          mkdir -p "$OUT_DIR"
+          
+          if [ -f "scripts/render_png_volyn.py" ]; then
+            echo "📊 Rendering per-queue charts..."
+            python scripts/render_png_volyn.py --json "$JSON_FILE" --out "$OUT_DIR"
+          fi
+          
+          if [ -f "scripts/render_png_all_today_volyn.py" ]; then
+            echo "📊 Rendering TODAY overview..."
+            python scripts/render_png_all_today_volyn.py --json "$JSON_FILE" --out "$OUT_DIR"
+          fi
+          
+          if [ -f "scripts/render_png_all_tomorrow_volyn.py" ]; then
+            echo "📊 Rendering TOMORROW overview..."
+            python scripts/render_png_all_tomorrow_volyn.py --json "$JSON_FILE" --out "$OUT_DIR"
+          fi
+
+      - name: 📤 Commit & Push All Changes
+        run: |
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
+          
+          git add data/Volynoblenerho.json data/sources_cache_volyn.json || echo "No data changes"
+          
+          mkdir -p images/Volynoblenerho
+          git add images/Volynoblenerho/
+          
+          if ! git diff --quiet --cached; then
+            git commit -m "🔄 Sync(volyn): Data & Images [$(TZ='Europe/Kyiv' date +'%H:%M')]"
+            for i in 1 2 3 4 5; do
+              git pull --rebase origin "${{ github.ref_name }}" && git push origin "HEAD:${{ github.ref_name }}" && exit 0
+              echo "Push conflict, retrying ($i/5)..."
+              sleep 3
+            done
+            exit 1
+          else
+            echo "ℹ️ No changes → Skip commit"
+          fi
