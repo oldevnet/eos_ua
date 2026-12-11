@@ -1,0 +1,62 @@
+name: 🔌 Update Sumy Data & Images
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+concurrency:
+  group: update-sumy-data
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  update-sumy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install system OCR dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tesseract-ocr tesseract-ocr-ukr
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install requests beautifulsoup4 matplotlib opencv-python-headless numpy pytesseract
+
+      - name: Run Sumy parser
+        run: python scripts/parser_sumy.py
+
+      - name: Render individual queue PNGs (Sumy)
+        run: python scripts/render_png_sumy.py --json data/Sumyoblenerho.json --out images/Sumyoblenerho
+
+      - name: Render all-queues today PNG (Sumy)
+        run: python scripts/render_png_all_today_sumy.py --json data/Sumyoblenerho.json --out images/Sumyoblenerho
+
+      - name: Render all-queues tomorrow PNG (Sumy)
+        run: python scripts/render_png_all_tomorrow_sumy.py --json data/Sumyoblenerho.json --out images/Sumyoblenerho
+
+      - name: Commit and push changes
+        run: |
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
+          git add data/ images/Sumyoblenerho/
+          if git diff --staged --quiet; then
+            echo "No changes to commit."
+            exit 0
+          fi
+          git commit -m "chore(sumy): update GPV schedule and PNGs"
+          git pull --rebase origin "${{ github.ref_name }}"
+          git push origin "HEAD:${{ github.ref_name }}"
