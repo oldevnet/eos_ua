@@ -14,3 +14,7 @@ jobs:
   kirovohrad:
     uses: ./.github/workflows/update-all-sync-kirovohrad.yml
     secrets: inherit
+    
+  volyn:
+    uses: ./.github/workflows/update-all-sync-volyn.yml
+    secrets: inherit
