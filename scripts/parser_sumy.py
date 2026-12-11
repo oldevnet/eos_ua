@@ -225,48 +225,73 @@ def extract_date_from_sumy_image(img):
     return None
 
 
-def detect_sumy_table_bounds(img):
+def detect_sumy_row_lines(img):
     """
-    Знаходить точні межі 12 рядків таблиці (підчерги 1.1..6.2).
+    Знаходить реальні горизонтальні лінії сітки в лівій порожній смузі колонки 'Підчерга'
+    (де немає ані білих карток, ані цифр 1.1..6.2 — тільки синій фон і тонкі лінії сітки).
+    Повертає 12 точних інтервалів (y_top, y_bot) для рядків 1.1..6.2.
     """
     h, w, _ = img.shape
-    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    x1 = max(5, int(w * 0.025))
+    x2 = max(x1 + 5, int(w * 0.042))
+    strip = img[:, x1:x2, 2]
 
-    line_strip = gray[:, int(w * 0.04):int(w * 0.96)]
-    row_light_ratio = (line_strip > 135).mean(axis=1)
+    line_profile = strip.mean(axis=1)
+    ys = np.where(line_profile[int(h * 0.08):int(h * 0.98)] > 105)[0] + int(h * 0.08)
 
-    top_search = np.where(row_light_ratio[int(h * 0.10):int(h * 0.16)] > 0.75)[0]
-    table_top = (int(h * 0.10) + int(top_search[-1])) if len(top_search) > 0 else int(h * 0.123)
+    lines = []
+    if len(ys) > 0:
+        grp = [ys[0]]
+        for y in ys[1:]:
+            if y - grp[-1] <= 3:
+                grp.append(y)
+            else:
+                lines.append(int(round(np.mean(grp))))
+                grp = [y]
+        lines.append(int(round(np.mean(grp))))
 
-    bot_search = np.where(row_light_ratio[int(h * 0.93):int(h * 0.99)] > 0.75)[0]
-    table_bot = (int(h * 0.93) + int(bot_search[0])) if len(bot_search) > 0 else int(h * 0.960)
+    if len(lines) >= 13:
+        tail_13 = lines[-13:]
+        diffs = np.diff(tail_13)
+        if np.max(diffs) - np.min(diffs) <= 8:
+            rows_bounds = [(tail_13[i], tail_13[i + 1]) for i in range(12)]
+            return rows_bounds, tail_13[0], tail_13[-1]
 
+    top_candidates = [y for y in lines if int(h * 0.115) <= y <= int(h * 0.135)]
+    bot_candidates = [y for y in lines if int(h * 0.945) <= y <= int(h * 0.970)]
+
+    table_top = top_candidates[-1] if top_candidates else int(h * 0.123)
+    table_bot = bot_candidates[0] if bot_candidates else int(h * 0.959)
     row_h = (table_bot - table_top) / 12.0
     rows_bounds = [
         (int(round(table_top + i * row_h)), int(round(table_top + (i + 1) * row_h)))
         for i in range(12)
     ]
-    return rows_bounds, table_top, table_bot, row_h
+    return rows_bounds, table_top, table_bot
 
 
 def build_white_cards_mask(img, table_top, table_bot):
     """
-    Виділяє білі прямокутні картки відключень на синьому фоні через HSV,
-    безпечно відсікаючи колонку 'Підчерга' без зачіпання першої картки.
+    Виділяє білі прямокутні картки відключень (R > 200, G > 200, B > 200),
+    відсікаючи колонку 'Підчерга' ліворуч та рамку праворуч.
     """
-    h, _, _ = img.shape
-    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
-    _, s_ch, v_ch = cv2.split(hsv)
+    h, w, _ = img.shape
+    b_ch, g_ch, r_ch = cv2.split(img)
 
-    mask = np.where((s_ch < 55) & (v_ch > 180), 255, 0).astype(np.uint8)
+    mask = np.where((r_ch > 200) & (g_ch > 200) & (b_ch > 200), 255, 0).astype(np.uint8)
     mask[:table_top, :] = 0
     mask[table_bot:, :] = 0
 
-    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
-    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
+    close_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (9, 9))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, close_kernel)
+
+    open_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, open_kernel)
 
     safe_left_cut = max(10, int(h * 0.095))
+    safe_right_cut = min(w - 5, int(w * 0.975))
     mask[:, :safe_left_cut] = 0
+    mask[:, safe_right_cut:] = 0
     return mask
 
 
@@ -317,29 +342,27 @@ def parse_sumy_schedule_image(img):
         log("  [OCR] ⚠️ Не вдалося прочитати дату 'ГПВ на DD.MM.YYYY' у шапці картинки")
         return None
 
-    rows_bounds, table_top, table_bot, row_h = detect_sumy_table_bounds(img)
+    rows_bounds, table_top, table_bot = detect_sumy_row_lines(img)
     white_mask = build_white_cards_mask(img, table_top, table_bot)
 
     queues_slots = {}
     total_intervals = 0
+    avg_row_h = (table_bot - table_top) / 12.0
+    min_card_w = max(25, int(avg_row_h * 0.65))
+    min_card_h = max(16, int(avg_row_h * 0.35))
 
-    min_card_w = max(25, int(row_h * 0.70))
-    min_card_h = max(18, int(row_h * 0.40))
-
-    log(f"  [OCR] Дата на картинці: {gpv_dt.strftime('%d.%m.%Y')} (row_h={row_h:.1f}px)")
+    log(f"  [OCR] Дата на картинці: {gpv_dt.strftime('%d.%m.%Y')} (top={table_top}, bot={table_bot}, row_h={avg_row_h:.1f}px)")
 
     for row_idx, q_key in enumerate(ALL_QUEUE_KEYS):
         y1, y2 = rows_bounds[row_idx]
-        pad_y = 3
-        row_mask = white_mask[y1 + pad_y:max(y1 + pad_y + 1, y2 - pad_y), :]
+        row_mask = white_mask[y1 + 2:max(y1 + 4, y2 - 2), :]
 
         contours, _ = cv2.findContours(row_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         cards = []
-
         for cnt in contours:
             x, y, cw, ch = cv2.boundingRect(cnt)
             if cw >= min_card_w and ch >= min_card_h:
-                cards.append((x, y + y1 + pad_y, cw, ch))
+                cards.append((x, y + y1 + 2, cw, ch))
 
         cards.sort(key=lambda b: b[0])
 
@@ -392,46 +415,6 @@ def save_sources_cache(cache):
     os.makedirs("data", exist_ok=True)
     with open(SOURCES_CACHE_FILE, "w", encoding="utf-8") as f:
         json.dump(cache, f, ensure_ascii=False, indent=2, sort_keys=True)
-
-
-def pick_best_slots(sources_slots, prev_merged_slots, prev_per_source):
-    valid_sources = {name: sl for name, sl in sources_slots.items() if sl is not None}
-    non_empty = {name: sl for name, sl in valid_sources.items() if has_outages(sl)}
-
-    changed_non_empty = []
-    for name, sl in non_empty.items():
-        old_src_sl = prev_per_source.get(name)
-        if old_src_sl is None or sl != old_src_sl:
-            changed_non_empty.append((name, sl))
-
-    if changed_non_empty:
-        for name, sl in changed_non_empty:
-            if sl != prev_merged_slots:
-                return sl, f"{name} (updated)"
-        name, sl = changed_non_empty[0]
-        return sl, f"{name} (synced)"
-
-    if prev_merged_slots and has_outages(prev_merged_slots):
-        if valid_sources and not non_empty and all(
-            prev_per_source.get(name) is not None and valid_sources[name] != prev_per_source[name]
-            for name in valid_sources
-        ):
-            first_name = next(iter(valid_sources))
-            return valid_sources[first_name], f"{first_name} (cleared)"
-
-        matching = [name for name, sl in non_empty.items() if sl == prev_merged_slots]
-        src_label = "+".join(matching) if matching else "cached"
-        return prev_merged_slots, src_label
-
-    if non_empty:
-        first_name = next(iter(non_empty))
-        return non_empty[first_name], first_name
-
-    if valid_sources:
-        first_name = next(iter(valid_sources))
-        return valid_sources[first_name], f"{first_name} (empty)"
-
-    return {str(i): "yes" for i in range(1, 25)}, "fallback"
 
 
 def transform_to_gpv(qd, now, include_tomorrow=False):
@@ -523,7 +506,7 @@ def main():
     }
     latest_post_dt = None
 
-    for post in posts[-12:]:
+    for post in posts[-3:]:
         txt_lower = post['text'].lower()
         if post['text'] and ("гав" in txt_lower or "сгав" in txt_lower) and "гпв" not in txt_lower:
             continue
@@ -569,33 +552,28 @@ def main():
         gpv_key = QUEUE_TO_GPV[q]
         prev_today = prev_data.get(tts_str, {}).get(gpv_key)
         prev_tomorrow = prev_data.get(tmt_str, {}).get(gpv_key)
-        cache_today_q = clean_cache[tts_str].get(gpv_key, {})
-        cache_tomorrow_q = clean_cache[tmt_str].get(gpv_key, {})
 
-        today_candidates = {
-            'tg_image': today_queues[q] if today_queues else None,
-        }
-        tomorrow_candidates = {
-            'tg_image': tomorrow_queues[q] if tomorrow_queues else None,
-        }
+        if today_queues is not None:
+            best_today = today_queues[q]
+            src_today = "tg_image (latest)"
+        elif prev_today:
+            best_today = prev_today
+            src_today = "cached"
+        else:
+            best_today = {str(i): "yes" for i in range(1, 25)}
+            src_today = "empty"
 
-        best_today, src_today = pick_best_slots(today_candidates, prev_today, cache_today_q)
-        best_tomorrow, src_tomorrow = pick_best_slots(tomorrow_candidates, prev_tomorrow, cache_tomorrow_q)
+        if tomorrow_queues is not None:
+            best_tomorrow = tomorrow_queues[q]
+            src_tomorrow = "tg_image (latest)"
+        elif prev_tomorrow:
+            best_tomorrow = prev_tomorrow
+            src_tomorrow = "cached"
+        else:
+            best_tomorrow = {str(i): "yes" for i in range(1, 25)}
+            src_tomorrow = "empty"
 
-        new_cache_today = dict(cache_today_q)
-        for name, sl in today_candidates.items():
-            if sl is not None:
-                new_cache_today[name] = sl
-
-        new_cache_tomorrow = dict(cache_tomorrow_q)
-        for name, sl in tomorrow_candidates.items():
-            if sl is not None:
-                new_cache_tomorrow[name] = sl
-
-        clean_cache[tts_str][gpv_key] = new_cache_today
-        clean_cache[tmt_str][gpv_key] = new_cache_tomorrow
-
-        log(f"Черга {q:3s} | Сьогодні: {src_today:24s} | Завтра: {src_tomorrow}")
+        log(f"Черга {q:3s} | Сьогодні: {src_today:18s} | Завтра: {src_tomorrow}")
         qdata.append({
             'queue_key': q,
             'today_slots': best_today,
