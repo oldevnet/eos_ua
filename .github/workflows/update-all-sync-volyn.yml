@@ -25,11 +25,16 @@ jobs:
           python-version: '3.11'
 
       - name: 📦 Install dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y tesseract-ocr tesseract-ocr-ukr
-          python -m pip install --upgrade pip
-          pip install requests opencv-python-headless numpy pytesseract matplotlib pillow
+        uses: nick-fields/retry@v3
+        with:
+          timeout_minutes: 5
+          max_attempts: 3
+          retry_wait_seconds: 5
+          command: |
+            sudo apt-get update || true
+            sudo apt-get install -y tesseract-ocr tesseract-ocr-ukr
+            python -m pip install --upgrade pip
+            pip install requests opencv-python-headless numpy pytesseract matplotlib pillow
 
       - name: 🔄 Parse Volyn Image API Data (scripts/parser_volyn.py)
         run: |
