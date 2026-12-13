@@ -79,9 +79,19 @@ jobs:
           # Коміт тільки при змінах
           if ! git diff --quiet --cached; then
             git commit -m "🔄 Sync(vinnytsia): Data & Images [$(TZ='Europe/Kyiv' date +'%H:%M')]"
-            git pull --rebase origin "${{ github.ref_name }}"
-            git push origin "HEAD:${{ github.ref_name }}"
-            echo "✅ Pushed to ${{ github.ref_name }}!"
+
+            for attempt in 1 2 3 4 5; do
+              git pull --rebase origin "${{ github.ref_name }}"
+              if git push origin "HEAD:${{ github.ref_name }}"; then
+                echo "✅ Pushed to ${{ github.ref_name }} on attempt $attempt!"
+                exit 0
+              fi
+              echo "Push rejected on attempt $attempt, retrying after backoff..."
+              sleep $(( attempt * 2 + RANDOM % 3 ))
+            done
+
+            echo "❌ Failed to push after multiple attempts."
+            exit 1
           else
             echo "ℹ️ No changes → Skip commit"
           fi
