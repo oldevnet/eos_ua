@@ -67,7 +67,8 @@ jobs:
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
           
-          git add data/Volynoblenerho.json data/sources_cache_volyn.json || echo "No data changes"
+          [ -f "data/Volynoblenerho.json" ] && git add data/Volynoblenerho.json
+          [ -f "data/sources_cache_volyn.json" ] && git add data/sources_cache_volyn.json
           
           mkdir -p images/Volynoblenerho
           git add images/Volynoblenerho/
@@ -77,7 +78,7 @@ jobs:
             for i in 1 2 3 4 5; do
               git pull --rebase origin "${{ github.ref_name }}" && git push origin "HEAD:${{ github.ref_name }}" && exit 0
               echo "Push conflict, retrying ($i/5)..."
-              sleep 3
+              sleep $(( i * 2 + RANDOM % 3 ))
             done
             exit 1
           else
