@@ -27,7 +27,7 @@ jobs:
     uses: ./.github/workflows/update-all-sync-chernivtsi.yml
     secrets: inherit
     
-mykolaiv:
+  mykolaiv:
     uses: ./.github/workflows/update-all-sync-mykolaiv.yml
     secrets: inherit
     
