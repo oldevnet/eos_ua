@@ -3,6 +3,10 @@ name: 🧾 Orchestrator Sync All Regions
 on:
   workflow_dispatch:
 
+concurrency:
+  group: orchestrator-sync-all
+  cancel-in-progress: false
+
 permissions:
   contents: write
 
@@ -14,20 +18,19 @@ jobs:
   kirovohrad:
     uses: ./.github/workflows/update-all-sync-kirovohrad.yml
     secrets: inherit
-    
+
   volyn:
     uses: ./.github/workflows/update-all-sync-volyn.yml
     secrets: inherit
-    
+
   sumy:
     uses: ./.github/workflows/update-all-sync-sumy.yml
     secrets: inherit
-    
+
   chernivtsi:
     uses: ./.github/workflows/update-all-sync-chernivtsi.yml
     secrets: inherit
-    
+
   mykolaiv:
     uses: ./.github/workflows/update-all-sync-mykolaiv.yml
     secrets: inherit
-    
