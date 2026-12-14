@@ -11,7 +11,8 @@ import argparse
 import re
 from pathlib import Path
 import sys
-from datetime import datetime, timezone, timedelta
+from datetime import datetime
+from zoneinfo import ZoneInfo
 import hashlib
 
 try:
@@ -23,7 +24,7 @@ except ImportError:
     print("ERROR: pip install matplotlib")
     sys.exit(1)
 
-TEMPLATE_VERSION = "v3-cv-all-tomorrow-last-diff"
+TEMPLATE_VERSION = "v4-cv-all-tomorrow-last-diff"
 
 # Авторська палітра кольорів
 BG_COLOR = '#FAF9F6'          # Теплий світлий фон полотна
@@ -53,28 +54,27 @@ BOLT_ON = '#B45309'           # Насичений темно-бурштинов
 SLOTS = list(range(1, 25))
 HOURS = [f'{i:02d}-{i+1:02d}' for i in range(24)]
 
-# Таймзона Київ (UTC+2)
-KYIV_TZ = timezone(timedelta(hours=2))
+KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
 
 def sort_gpv_key(gpv_key):
-    """Числове сортування ключів GPV1..GPV12 (щоб GPV10 йшло після GPV9, а не після GPV1)."""
-    nums = [int(n) for n in re.findall(r'\d+', gpv_key)]
-    return (nums, gpv_key)
+    """Числове сортування ключів 1..12 або GPV1..GPV12."""
+    nums = [int(n) for n in re.findall(r'\d+', str(gpv_key))]
+    return (nums, str(gpv_key))
 
 
 def format_group_row_label(gpv_key, sch_names):
-    raw_name = sch_names.get(gpv_key, '').strip()
+    key_str = str(gpv_key)
+    raw_name = sch_names.get(key_str, '').strip()
     if raw_name:
         if 'Черга' in raw_name:
             return raw_name.replace('Черга', 'Група').replace(':', '').strip()
-        # Якщо у словнику вказано "1 група" або "Група 1:"
         m = re.search(r'(\d+(?:\.\d+)?)', raw_name)
         if m and 'група' in raw_name.lower():
             return f"Група {m.group(1)}"
         return raw_name.replace(':', '').strip()
 
-    cleaned = gpv_key.replace('GPV', '').strip()
+    cleaned = key_str.replace('GPV', '').strip()
     return f"Група {cleaned}"
 
 
@@ -254,36 +254,31 @@ def render_all_tomorrow_schedules(json_path, out_path=None):
     tomorrow_date_code = tomorrow_date.strftime('%Y-%m-%d')
     fetched_time_str = datetime.now(KYIV_TZ).strftime('%d.%m.%Y %H:%M')
 
-    # Сортуємо групи строго за номером (від 1 до 12)
-    gpv_keys = sorted([k for k in tomorrow_data if k.startswith('GPV')], key=sort_gpv_key)
+    # Беремо ключі груп ("1".."12" або "GPV1".."GPV12") і сортуємо чисельно
+    gpv_keys = sorted(
+        [k for k, v in tomorrow_data.items() if isinstance(v, dict)],
+        key=sort_gpv_key
+    )
     num_schedules = len(gpv_keys)
 
     if num_schedules == 0:
-        print("[SKIP] gpv-all-tomorrow.png (No GPV schedules found)")
+        print(f"[SKIP] gpv-all-tomorrow.png (No schedules found for {tomorrow_ts})")
         return
 
-    # Перевіряємо, чи вже опубліковані реальні відключення на завтра (а не заглушка з усіх 'yes')
-    has_real_tomorrow = any(
-        any(v in ('no', 'first', 'second') for v in tomorrow_data.get(gkey, {}).values())
-        for gkey in gpv_keys
-    )
-
+    # Завантажуємо останній опублікований стан на завтрашню дату
     last_state = load_last_state(hash_dir)
     if last_state.get('date') != tomorrow_date_code:
-        if has_real_tomorrow:
-            saved_groups = {
-                gkey: tomorrow_data.get(gkey, {str(i): 'yes' for i in range(1, 25)})
-                for gkey in gpv_keys
-            }
-            last_state = {
-                'date': tomorrow_date_code,
-                'groups': saved_groups,
-                'diffs': {}
-            }
-            save_last_state(hash_dir, last_state)
-        else:
-            last_state = {'date': None, 'groups': {}, 'diffs': {}}
-    elif has_real_tomorrow:
+        saved_groups = {
+            gkey: tomorrow_data.get(gkey, {str(i): 'yes' for i in range(1, 25)})
+            for gkey in gpv_keys
+        }
+        last_state = {
+            'date': tomorrow_date_code,
+            'groups': saved_groups,
+            'diffs': {}
+        }
+        save_last_state(hash_dir, last_state)
+    else:
         saved_groups = last_state.setdefault('groups', {})
         saved_diffs = last_state.setdefault('diffs', {})
         state_modified = False
@@ -302,7 +297,7 @@ def render_all_tomorrow_schedules(json_path, out_path=None):
         if state_modified:
             save_last_state(hash_dir, last_state)
 
-    all_diffs = last_state.get('diffs', {}) if last_state.get('date') == tomorrow_date_code else {}
+    all_diffs = last_state.get('diffs', {})
     has_any_diff = any(bool(d) for d in all_diffs.values())
 
     new_hash = calculate_all_tomorrow_hash(tomorrow_data, all_diffs)
