@@ -1,0 +1,85 @@
+name: 🔌 Update Chernivtsi Data & Images
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+concurrency:
+  group: update-chernivtsi-data
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  update-all:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: 🐍 Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: 📦 Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install "requests[socks]" curl_cffi beautifulsoup4 matplotlib pillow
+
+      - name: 🔄 Parse Chernivtsi Schedule Data (scripts/parser_chernivtsi.py)
+        env:
+          CHERNIVTSI_PROXY: ${{ secrets.CHERNIVTSI_PROXY }}
+        run: |
+          mkdir -p data
+          echo "🚀 Running scripts/parser_chernivtsi.py..."
+          python scripts/parser_chernivtsi.py
+          echo "✅ JSON ready: data/Chernivtsioblenerho.json"
+          ls -la data/
+
+      - name: 🖼️ Generate Images from New Data
+        run: |
+          JSON_FILE="data/Chernivtsioblenerho.json"
+          OUT_DIR="images/Chernivtsioblenerho"
+
+          echo "🎨 Starting image generation..."
+          mkdir -p "$OUT_DIR"
+
+          if [ -f "scripts/render_png_chernivtsi.py" ]; then
+            echo "📊 Rendering per-group charts..."
+            python scripts/render_png_chernivtsi.py --json "$JSON_FILE" --out "$OUT_DIR"
+          fi
+
+          if [ -f "scripts/render_png_all_today_chernivtsi.py" ]; then
+            echo "📊 Rendering TODAY overview..."
+            python scripts/render_png_all_today_chernivtsi.py --json "$JSON_FILE" --out "$OUT_DIR"
+          fi
+
+          if [ -f "scripts/render_png_all_tomorrow_chernivtsi.py" ]; then
+            echo "📊 Rendering TOMORROW overview..."
+            python scripts/render_png_all_tomorrow_chernivtsi.py --json "$JSON_FILE" --out "$OUT_DIR"
+          fi
+
+      - name: 📤 Commit & Push All Changes
+        run: |
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
+
+          git add data/Chernivtsioblenerho.json || echo "No data changes"
+
+          mkdir -p images/Chernivtsioblenerho
+          git add images/Chernivtsioblenerho/
+
+          if ! git diff --quiet --cached; then
+            git commit -m "🔄 Sync(chernivtsi): Data & Images [$(TZ='Europe/Kyiv' date +'%H:%M')]"
+            for i in 1 2 3 4 5; do
+              git pull --rebase origin "${{ github.ref_name }}" && git push origin "HEAD:${{ github.ref_name }}" && exit 0
+              echo "Push conflict, retrying ($i/5)..."
+              sleep 3
+            done
+            exit 1
+          else
+            echo "ℹ️ No changes → Skip commit"
+          fi
