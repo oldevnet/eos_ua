@@ -1,8 +1,8 @@
 name: 🔄 Parse Sumy Data
 
 on:
-  schedule:
-    - cron: '4,19,34,49 * * * *'
+  # schedule:
+    # - cron: '4,19,34,49 * * * *'
   workflow_dispatch:
 
 permissions:
