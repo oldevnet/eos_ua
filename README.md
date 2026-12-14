@@ -29,7 +29,7 @@
 | Репозиторій | Оператори / Регіони |
 | :--- | :--- |
 | **[yaroslav2901/OE_OUTAGE_DATA](https://github.com/yaroslav2901/OE_OUTAGE_DATA)** | Житомиробленерго,<br> Закарпаттяобленерго,<br> Запоріжжяобленерго,<br> Львівобленерго,<br> Тернопільобленерго,<br> Хмельницькобленерго,<br> Харківобленерго,<br> Черкасиобленерго,<br> Чернігівобленерго,<br> Полтаваобленерго,<br> Прикарпаттяобленерго,<br> Рівнеобленерго |
-| **[uapowerguardkit/outage-data-ua](https://github.com/uapowerguardkit/outage-data-ua)** | ДТЕК:<br>&nbsp;&nbsp;&nbsp;-&nbsp;м.Київ, <br>&nbsp;&nbsp;&nbsp;-&nbsp;Київська область, <br>&nbsp;&nbsp;&nbsp;-&nbsp;Дніпропетровська область, <br>&nbsp;&nbsp&nbsp;-&nbsp;Одеська область |
+| **[uapowerguardkit/outage-data-ua](https://github.com/uapowerguardkit/outage-data-ua)** | ДТЕК:<br>&nbsp;&nbsp;&nbsp;-&nbsp;м.Київ, <br>&nbsp;&nbsp;&nbsp;-&nbsp;Київська область, <br>&nbsp;&nbsp;&nbsp;-&nbsp;Дніпропетровська область, <br>&nbsp;&nbsp;&nbsp;-&nbsp;Одеська область |
 | **[szheliab/DNIPRO_CEK_PARSER](https://github.com/szheliab/DNIPRO_CEK_PARSER)** | ЦЕК м.Дніпро |
 
 ---
