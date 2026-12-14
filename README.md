@@ -53,9 +53,11 @@
 1. **Зовнішній запуск (Cron API):** зовнішній планувальник надсилає `POST`-запит до GitHub API (`workflow_dispatch`), ініціюючи головний оркестратор.
 2. **Оркестратор (`Orchestrator Sync All Regions`):** координує одночасний запуск регіональних процесів оновлення:
    - `vinnytsia` — викликає `update-all-sync-vinnytsia.yml`
-   - `kirovohrad` — викликає `update-all-sync-kirovohrad.yml`
    - `volyn` — викликає `update-all-sync-volyn.yml`
+   - `kirovohrad` — викликає `update-all-sync-kirovohrad.yml`
+   - `mykolaiv` — викликає `update-all-sync-mykolaiv.yml`
    - `sumy` — викликає `update-all-sync-sumy.yml`
+   - `chernivtsi` — викликає `update-all-sync-chernivtsi.yml`
 
 3. **Парсинг та обробка даних:** скрипти опитують джерела обленерго, отримують актуальні черги та години відключень і приводять їх до структурованого формату.
 4. **Рендеринг графіків:** генератори формують візуальні зображення/картки графіків на основі спарсених розкладів.
