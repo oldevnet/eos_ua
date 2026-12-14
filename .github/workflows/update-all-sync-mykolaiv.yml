@@ -1,0 +1,83 @@
+name: 🔌 Update Mykolaiv Data & Images
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+concurrency:
+  group: update-mykolaiv-data
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  update-all:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: 🐍 Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: 📦 Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install requests matplotlib numpy pillow
+
+      - name: 🔄 Parse Mykolaivoblenerho (scripts/parser_mykolaiv.py)
+        run: |
+          mkdir -p data
+          echo "🚀 Running scripts/parser_mykolaiv.py..."
+          python scripts/parser_mykolaiv.py
+          echo "✅ JSON ready: data/Mykolaivoblenerho.json"
+          ls -la data/
+
+      - name: 🖼️ Generate Images from New Data
+        run: |
+          JSON_FILE="data/Mykolaivoblenerho.json"
+          OUT_DIR="images/Mykolaivoblenerho"
+          
+          echo "🎨 Starting image generation..."
+          mkdir -p "$OUT_DIR"
+          
+          if [ -f "scripts/render_png_mykolaiv.py" ]; then
+            echo "📊 Rendering per-queue charts..."
+            python scripts/render_png_mykolaiv.py --json "$JSON_FILE" --out "$OUT_DIR"
+          fi
+          
+          if [ -f "scripts/render_png_all_today_mykolaiv.py" ]; then
+            echo "📊 Rendering TODAY overview..."
+            python scripts/render_png_all_today_mykolaiv.py --json "$JSON_FILE" --out "$OUT_DIR"
+          fi
+          
+          if [ -f "scripts/render__png_all_tomorrow_mykolaiv.py" ]; then
+            echo "📊 Rendering TOMORROW overview..."
+            python scripts/render_png_all_tomorrow_mykolaiv.py --json "$JSON_FILE" --out "$OUT_DIR"
+          fi
+
+      - name: 📤 Commit & Push All Changes
+        run: |
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
+          
+          # Додаємо JSON Миколаївобленерго
+          git add data/Mykolaivoblenerho.json || echo "No data changes"
+          
+          # Додаємо картинки та папку hash зі станами рендерерів
+          mkdir -p images/Mykolaivoblenerho
+          git add images/Mykolaivoblenerho/
+          
+          # Коміт тільки при змінах
+          if ! git diff --quiet --cached; then
+            git commit -m "🔄 Sync(mykolaiv): Data & Images [$(TZ='Europe/Kyiv' date +'%H:%M')]"
+            git pull --rebase origin "${{ github.ref_name }}"
+            git push origin "HEAD:${{ github.ref_name }}"
+            echo "✅ Pushed to ${{ github.ref_name }}!"
+          else
+            echo "ℹ️ No changes → Skip commit"
+          fi
