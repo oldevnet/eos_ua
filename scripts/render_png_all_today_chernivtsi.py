@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Schedule PNG Renderer (Чернівецька область) - таблиця усіх груп на завтра (авторський дизайн)
-Рахує зміни відносно ОСТАННЬОГО опублікованого графіка на завтрашню дату:
+Schedule PNG Renderer (Чернівецька область) - таблиця усіх груп на сьогодні (авторський дизайн)
+Рахує зміни відносно ОСТАННЬОГО опублікованого графіка на поточну дату:
 - Червона рамка: додалося відключення ("Більше відключень")
 - Зелена рамка: скасовано/зменшено відключення ("Менше відключень")
 """
@@ -10,6 +10,7 @@ import json
 import argparse
 from pathlib import Path
 import sys
+import re
 from datetime import datetime
 from zoneinfo import ZoneInfo
 import hashlib
@@ -23,7 +24,7 @@ except ImportError:
     print("ERROR: pip install matplotlib")
     sys.exit(1)
 
-TEMPLATE_VERSION = "v3-chernivtsi-all-tomorrow-last-diff"
+TEMPLATE_VERSION = "v4-chernivtsi-all-today-last-diff"
 
 # Авторська палітра кольорів
 BG_COLOR = '#FAF9F6'          # Теплий світлий фон полотна
@@ -56,13 +57,12 @@ HOURS = [f'{i:02d}-{i+1:02d}' for i in range(24)]
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
 
-def clean_group_id(group_key):
-    return str(group_key).replace('GPV', '').replace('.', '-').lstrip('-').strip()
-
-
 def sort_group_key(k):
-    cleaned = clean_group_id(k)
-    return (0, int(cleaned)) if cleaned.isdigit() else (1, cleaned)
+    cleaned = str(k).replace('GPV', '').strip()
+    m = re.match(r'^(\d+)(?:[-.](\d+))?$', cleaned)
+    if m:
+        return (0, int(m.group(1)), int(m.group(2) or 0))
+    return (1, cleaned, 0)
 
 
 def format_group_row_label(group_key, sch_names):
@@ -76,7 +76,7 @@ def format_group_row_label(group_key, sch_names):
 
 
 def load_last_state(hash_dir):
-    state_file = hash_dir / 'gpv-all-tomorrow.state.json'
+    state_file = hash_dir / 'gpv-all-today.state.json'
     if state_file.exists():
         try:
             return json.loads(state_file.read_text(encoding='utf-8'))
@@ -87,7 +87,7 @@ def load_last_state(hash_dir):
 
 def save_last_state(hash_dir, state_data):
     hash_dir.mkdir(parents=True, exist_ok=True)
-    state_file = hash_dir / 'gpv-all-tomorrow.state.json'
+    state_file = hash_dir / 'gpv-all-today.state.json'
     try:
         state_file.write_text(
             json.dumps(state_data, ensure_ascii=False, indent=2, sort_keys=True),
@@ -131,17 +131,17 @@ def compute_group_diffs(current_slots, previous_slots):
     return diffs
 
 
-def calculate_all_tomorrow_hash(tomorrow_data, all_diffs):
+def calculate_all_today_hash(today_data, all_diffs):
     data_str = json.dumps({
         'template': TEMPLATE_VERSION,
-        'tomorrow': tomorrow_data,
+        'today': today_data,
         'diffs': all_diffs
     }, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(data_str.encode()).hexdigest()
 
 
 def load_previous_hash(hash_dir):
-    hash_file = hash_dir / 'gpv-all-tomorrow.hash'
+    hash_file = hash_dir / 'gpv-all-today.hash'
     if hash_file.exists():
         try:
             return hash_file.read_text(encoding='utf-8').strip()
@@ -151,7 +151,7 @@ def load_previous_hash(hash_dir):
 
 
 def load_previous_date(hash_dir):
-    date_file = hash_dir / 'gpv-all-tomorrow.date'
+    date_file = hash_dir / 'gpv-all-today.date'
     if date_file.exists():
         try:
             return date_file.read_text(encoding='utf-8').strip()
@@ -162,7 +162,7 @@ def load_previous_date(hash_dir):
 
 def save_hash(hash_dir, data_hash):
     hash_dir.mkdir(parents=True, exist_ok=True)
-    hash_file = hash_dir / 'gpv-all-tomorrow.hash'
+    hash_file = hash_dir / 'gpv-all-today.hash'
     try:
         hash_file.write_text(data_hash, encoding='utf-8')
     except Exception as e:
@@ -171,7 +171,7 @@ def save_hash(hash_dir, data_hash):
 
 def save_date(hash_dir, date_str):
     hash_dir.mkdir(parents=True, exist_ok=True)
-    date_file = hash_dir / 'gpv-all-tomorrow.date'
+    date_file = hash_dir / 'gpv-all-today.date'
     try:
         date_file.write_text(date_str, encoding='utf-8')
     except Exception as e:
@@ -226,19 +226,16 @@ def draw_outage_icon(ax, cx, cy, size, state, zorder=5):
         line_r.set_clip_path(clip_right)
 
 
-def render_all_tomorrow_schedules(json_path, out_path=None):
+def render_all_schedules(json_path, out_path=None):
     with open(json_path, 'r', encoding='utf-8') as f:
         data = json.load(f)
 
     fact_data = data.get('fact', {}).get('data', {})
     sch_names = data.get('preset', {}).get('sch_names', {})
     last_updated = data.get('fact', {}).get('update', '')
-
     today_ts = str(data.get('fact', {}).get('today'))
-    tomorrow_ts = str(int(today_ts) + 86400)
 
-    tomorrow_data = fact_data.get(tomorrow_ts, {})
-    tomorrow_date = datetime.fromtimestamp(int(tomorrow_ts), tz=KYIV_TZ)
+    today_data = fact_data.get(today_ts, {})
 
     if out_path:
         out_p = Path(out_path)
@@ -248,44 +245,41 @@ def render_all_tomorrow_schedules(json_path, out_path=None):
         out_p = Path('.')
         hash_dir = out_p / 'hash'
 
-    tomorrow_date_code = tomorrow_date.strftime('%Y-%m-%d')
+    today_date = datetime.fromtimestamp(int(today_ts), tz=KYIV_TZ)
+    today_date_code = today_date.strftime('%Y-%m-%d')
     fetched_time_str = datetime.now(KYIV_TZ).strftime('%d.%m.%Y %H:%M')
 
-    gpv_keys = sorted(tomorrow_data.keys(), key=sort_group_key)
+    # Беремо всі ключі груп ("1".."12" або "GPV1".."GPV12") і сортуємо чисельно
+    gpv_keys = sorted(
+        [k for k, v in today_data.items() if isinstance(v, dict)],
+        key=sort_group_key
+    )
     num_schedules = len(gpv_keys)
 
     if num_schedules == 0:
-        print("[SKIP] gpv-all-tomorrow.png (No schedules found)")
+        print(f"ERROR: No schedules found in data for today_ts={today_ts}")
         return
 
-    # Перевіряємо, чи вже опубліковані реальні відключення на завтра (а не заглушка з усіх 'yes')
-    has_real_tomorrow = any(
-        any(v in ('no', 'first', 'second') for v in tomorrow_data.get(gkey, {}).values())
-        for gkey in gpv_keys
-    )
-
+    # Завантажуємо останній опублікований стан на поточну дату
     last_state = load_last_state(hash_dir)
-    if last_state.get('date') != tomorrow_date_code:
-        if has_real_tomorrow:
-            saved_groups = {
-                gkey: tomorrow_data.get(gkey, {str(i): 'yes' for i in range(1, 25)})
-                for gkey in gpv_keys
-            }
-            last_state = {
-                'date': tomorrow_date_code,
-                'groups': saved_groups,
-                'diffs': {}
-            }
-            save_last_state(hash_dir, last_state)
-        else:
-            last_state = {'date': None, 'groups': {}, 'diffs': {}}
-    elif has_real_tomorrow:
+    if last_state.get('date') != today_date_code:
+        saved_groups = {
+            gkey: today_data.get(gkey, {str(i): 'yes' for i in range(1, 25)})
+            for gkey in gpv_keys
+        }
+        last_state = {
+            'date': today_date_code,
+            'groups': saved_groups,
+            'diffs': {}
+        }
+        save_last_state(hash_dir, last_state)
+    else:
         saved_groups = last_state.setdefault('groups', {})
         saved_diffs = last_state.setdefault('diffs', {})
         state_modified = False
 
         for gkey in gpv_keys:
-            cur_slots = tomorrow_data.get(gkey, {str(i): 'yes' for i in range(1, 25)})
+            cur_slots = today_data.get(gkey, {str(i): 'yes' for i in range(1, 25)})
             if gkey not in saved_groups:
                 saved_groups[gkey] = cur_slots
                 saved_diffs[gkey] = {}
@@ -298,35 +292,35 @@ def render_all_tomorrow_schedules(json_path, out_path=None):
         if state_modified:
             save_last_state(hash_dir, last_state)
 
-    all_diffs = last_state.get('diffs', {}) if last_state.get('date') == tomorrow_date_code else {}
+    all_diffs = last_state.get('diffs', {})
     has_any_diff = any(bool(d) for d in all_diffs.values())
 
-    new_hash = calculate_all_tomorrow_hash(tomorrow_data, all_diffs)
+    new_hash = calculate_all_today_hash(today_data, all_diffs)
     prev_hash = load_previous_hash(hash_dir)
     prev_date = load_previous_date(hash_dir)
 
-    output_file = out_p / 'gpv-all-tomorrow.png'
+    output_file = out_p / 'gpv-all-today.png'
 
-    date_changed = (prev_date != tomorrow_date_code)
+    date_changed = (prev_date != today_date_code)
     hash_changed = (new_hash != prev_hash)
 
     if not output_file.exists():
-        print("[REGEN] gpv-all-tomorrow.png (file not found)")
+        print("[REGEN] gpv-all-today.png (file not found)")
         regenerate = True
     elif hash_changed:
-        print("[REGEN] gpv-all-tomorrow.png (hash/diffs changed)")
+        print("[REGEN] gpv-all-today.png (hash/diffs changed)")
         regenerate = True
     elif date_changed:
-        print(f"[REGEN] gpv-all-tomorrow.png (date changed: {prev_date} → {tomorrow_date_code})")
+        print(f"[REGEN] gpv-all-today.png (date changed: {prev_date} → {today_date_code})")
         regenerate = True
     else:
-        print("[SKIP] gpv-all-tomorrow.png (no changes)")
+        print("[SKIP] gpv-all-today.png (no changes)")
         regenerate = False
 
     if not regenerate:
         return
 
-    print(f"[GENERATE] gpv-all-tomorrow.png for {tomorrow_date.strftime('%d.%m.%Y')}")
+    print("[GENERATE] gpv-all-today.png")
 
     months_uk = {
         1: 'січня', 2: 'лютого', 3: 'березня', 4: 'квітня',
@@ -334,7 +328,7 @@ def render_all_tomorrow_schedules(json_path, out_path=None):
         9: 'вересня', 10: 'жовтня', 11: 'листопада', 12: 'грудня'
     }
 
-    tomorrow_str = f'{tomorrow_date.day:02d} {months_uk[tomorrow_date.month]}'
+    today_str = f'{today_date.day:02d} {months_uk[today_date.month]}'
 
     plt.rcParams['font.sans-serif'] = ['DejaVu Sans', 'Arial', 'Liberation Sans']
     plt.rcParams['axes.unicode_minus'] = False
@@ -393,7 +387,7 @@ def render_all_tomorrow_schedules(json_path, out_path=None):
                  facecolor=BADGE_DOT, edgecolor='none', zorder=4)
     ax.add_patch(dot)
 
-    ax.text(badge_x + badge_w - 0.42, badge_y + badge_h / 2, tomorrow_str,
+    ax.text(badge_x + badge_w - 0.42, badge_y + badge_h / 2, today_str,
             fontsize=14.8, fontweight='bold', color=TEXT_DARK, va='center', ha='right', zorder=4)
 
     # === 2. ТАБЛИЦЯ ІЗ ТЕМНОЮ ШАПКОЮ ===
@@ -427,7 +421,7 @@ def render_all_tomorrow_schedules(json_path, out_path=None):
     # === РЯДКИ З ГРУПАМИ ===
     for row_idx, gkey in enumerate(gpv_keys):
         ry = ty + header_h + row_idx * row_h
-        slots = tomorrow_data.get(gkey, {str(i): 'yes' for i in range(1, 25)})
+        slots = today_data.get(gkey, {str(i): 'yes' for i in range(1, 25)})
         group_name = format_group_row_label(gkey, sch_names)
 
         ax.text(tx + 0.35, ry + row_h / 2, group_name,
@@ -563,10 +557,10 @@ def render_all_tomorrow_schedules(json_path, out_path=None):
 
     # === ЗБЕРЕЖЕННЯ ===
     plt.savefig(output_file, facecolor=BG_COLOR, dpi=150, bbox_inches='tight', pad_inches=0.18)
-    print(f"[OK] Saved {output_file}")
+    print(f"[OK] {output_file}")
 
     save_hash(hash_dir, new_hash)
-    save_date(hash_dir, tomorrow_date_code)
+    save_date(hash_dir, today_date_code)
 
     plt.close(fig)
 
@@ -577,4 +571,4 @@ if __name__ == '__main__':
     parser.add_argument('--out', default=None)
     args = parser.parse_args()
 
-    render_all_tomorrow_schedules(args.json, args.out)
+    render_all_schedules(args.json, args.out)
