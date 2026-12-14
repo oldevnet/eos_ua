@@ -22,3 +22,8 @@ jobs:
   sumy:
     uses: ./.github/workflows/update-all-sync-sumy.yml
     secrets: inherit
+    
+  chernivtsi:
+    uses: ./.github/workflows/update-all-sync-chernivtsi.yml
+    secrets: inherit
+    
