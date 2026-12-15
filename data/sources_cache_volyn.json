@@ -38,8 +38,8 @@
         "14": "yes",
         "15": "yes",
         "16": "yes",
-        "17": "second",
-        "18": "no",
+        "17": "yes",
+        "18": "second",
         "19": "no",
         "2": "yes",
         "20": "yes",
@@ -122,8 +122,8 @@
         "14": "yes",
         "15": "yes",
         "16": "yes",
-        "17": "second",
-        "18": "no",
+        "17": "yes",
+        "18": "second",
         "19": "no",
         "2": "yes",
         "20": "yes",
@@ -336,8 +336,8 @@
         "9": "yes"
       }
     },
-    "_image_url": "https://api-voe-poweron.inneti.net/media/2026/12/6b2138bd166d5_GPV.png",
-    "_update_str": "15.12.2026 14:55"
+    "_image_url": "https://api-voe-poweron.inneti.net/media/2026/12/6b2147fbbc4e3_GPV.png",
+    "_update_str": "15.12.2026 16:00"
   },
   "1797372000": {
     "GPV1.1": {},
