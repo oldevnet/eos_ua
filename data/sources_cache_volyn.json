@@ -4,8 +4,8 @@
       "image_api": {
         "1": "yes",
         "10": "no",
-        "11": "no",
-        "12": "no",
+        "11": "first",
+        "12": "yes",
         "13": "yes",
         "14": "yes",
         "15": "yes",
@@ -336,8 +336,8 @@
         "9": "yes"
       }
     },
-    "_image_url": "https://api-voe-poweron.inneti.net/media/2026/12/6b20f47f25f21_GPV.png",
-    "_update_str": "15.12.2026 10:04"
+    "_image_url": "https://api-voe-poweron.inneti.net/media/2026/12/6b20fb87f0a9b_GPV.png",
+    "_update_str": "15.12.2026 10:34"
   },
   "1797372000": {
     "GPV1.1": {},
