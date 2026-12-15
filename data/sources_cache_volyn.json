@@ -3,7 +3,7 @@
     "GPV1.1": {
       "image_api": {
         "1": "yes",
-        "10": "yes",
+        "10": "no",
         "11": "no",
         "12": "no",
         "13": "yes",
@@ -25,15 +25,15 @@
         "6": "yes",
         "7": "yes",
         "8": "yes",
-        "9": "yes"
+        "9": "second"
       }
     },
     "GPV1.2": {
       "image_api": {
         "1": "yes",
-        "10": "yes",
-        "11": "yes",
-        "12": "yes",
+        "10": "no",
+        "11": "no",
+        "12": "no",
         "13": "yes",
         "14": "yes",
         "15": "yes",
@@ -53,7 +53,7 @@
         "6": "yes",
         "7": "yes",
         "8": "yes",
-        "9": "yes"
+        "9": "second"
       }
     },
     "GPV2.1": {
@@ -202,8 +202,8 @@
         "10": "yes",
         "11": "yes",
         "12": "yes",
-        "13": "yes",
-        "14": "yes",
+        "13": "no",
+        "14": "no",
         "15": "no",
         "16": "first",
         "17": "yes",
@@ -336,8 +336,8 @@
         "9": "yes"
       }
     },
-    "_image_url": "https://api-voe-poweron.inneti.net/media/2026/12/6b204c798fe36_GPV.png",
-    "_update_str": "14.12.2026 22:07"
+    "_image_url": "https://api-voe-poweron.inneti.net/media/2026/12/6b20dd071ee05_GPV.png",
+    "_update_str": "15.12.2026 08:24"
   },
   "1797372000": {
     "GPV1.1": {},
