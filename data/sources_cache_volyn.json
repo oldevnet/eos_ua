@@ -235,7 +235,7 @@
         "15": "yes",
         "16": "yes",
         "17": "yes",
-        "18": "no",
+        "18": "yes",
         "19": "no",
         "2": "yes",
         "20": "no",
@@ -336,8 +336,8 @@
         "9": "no"
       }
     },
-    "_image_url": "https://api-voe-poweron.inneti.net/media/2026/12/6b229b16990d0_GPV.png",
-    "_update_str": "16.12.2026 16:07"
+    "_image_url": "https://api-voe-poweron.inneti.net/media/2026/12/6b22a460a1a51_GPV.png",
+    "_update_str": "16.12.2026 16:46"
   },
   "1797458400": {
     "GPV1.1": {},
