@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-🔌 GPV VOE Вінниця - Dual-Source Parser (HTML + Playwright DOM)
+🔌 GPV VOE Вінниця - Dual-Source Parser (JSON data-attrs / HTML + Playwright DOM)
 Одночасно опитує основне та резервне джерела, зберігає кеш станів у data/sources_cache_vinnytsia.json,
 а результуючий графік → data/Vinnytsiaoblenerho.json
 """
@@ -130,30 +130,115 @@ def has_outages(slots):
     return bool(slots) and any(v != "yes" for v in slots.values())
 
 
-# --- Парсер основного джерела (HTML) ---
+# --- Парсер основного джерела (data-schedule-* JSON + HTML fallback) ---
 
-def parse_main_html(html):
-    soup = BeautifulSoup(html, 'html.parser')
-    intervals = []
-    for el in soup.select('div.bz-schedule-slot.bz-schedule-slot--off'):
-        ts = el.select_one('.bz-schedule-slot__time')
-        if ts:
-            intervals.append(ts.get_text(strip=True))
+def _json_intervals_to_slots(raw_json):
+    """Перетворює JSON-рядок з data-schedule-intervals / data-schedule-tomorrow у слоти."""
+    if not raw_json:
+        return None
+    try:
+        items = json.loads(raw_json)
+    except Exception:
+        return None
+    if not isinstance(items, list):
+        return None
+    if not items:
+        return {str(i): "yes" for i in range(1, 25)}
+    intervals = [
+        f"{it['from']}-{it['to']}"
+        for it in items
+        if isinstance(it, dict) and str(it.get("state", "")).upper() == "OFF" and it.get("from") and it.get("to")
+    ]
     return intervals_to_slots(intervals)
 
 
-def fetch_source_main(s, q):
+def parse_main_html(html, expected_date=None):
+    """
+    Повертає (today_slots, tomorrow_slots, meta_dict).
+    Спершу пробує JSON у data-атрибутах .bz-schedule-countdown,
+    якщо немає — фолбек на HTML-селектори div.bz-schedule-slot--off.
+    """
+    soup = BeautifulSoup(html, 'html.parser')
+    meta = {
+        'mode': 'none',
+        'date': None,
+        'date_mismatch': False,
+        'has_tomorrow_attr': False,
+    }
+
+    countdown = soup.select_one('.bz-schedule-countdown[data-schedule-intervals]')
+    if countdown:
+        meta['mode'] = 'json'
+        sched_date = (countdown.get('data-schedule-date') or '').strip()
+        meta['date'] = sched_date
+        if expected_date and sched_date and sched_date != expected_date:
+            meta['date_mismatch'] = True
+
+        today_slots = _json_intervals_to_slots(countdown.get('data-schedule-intervals'))
+        tomorrow_raw = countdown.get('data-schedule-tomorrow')
+        tomorrow_slots = None
+        if tomorrow_raw is not None:
+            parsed_tm = _json_intervals_to_slots(tomorrow_raw)
+            if parsed_tm is not None and has_outages(parsed_tm):
+                tomorrow_slots = parsed_tm
+                meta['has_tomorrow_attr'] = True
+
+        if today_slots is not None:
+            return today_slots, tomorrow_slots, meta
+
+    # Фолбек на стару HTML-розмітку
+    slot_els = soup.select('div.bz-schedule-slot.bz-schedule-slot--off')
+    if slot_els or soup.select_one('.bz-schedule-slot'):
+        meta['mode'] = 'html'
+        intervals = []
+        for el in slot_els:
+            ts = el.select_one('.bz-schedule-slot__time')
+            if ts:
+                intervals.append(ts.get_text(strip=True))
+        return intervals_to_slots(intervals), None, meta
+
+    return None, None, meta
+
+
+def fetch_source_main(s, q, today_iso, tomorrow_iso):
     if not SOURCE_MAIN_URL:
         return {'today': None, 'tomorrow': None}
+
+    base = SOURCE_MAIN_URL if SOURCE_MAIN_URL.endswith('/') else f"{SOURCE_MAIN_URL}/"
     slug = q.replace('.', '-')
-    u_today = f"{SOURCE_MAIN_URL}{slug}"
+    u_today = f"{base}{slug}"
     u_tomorrow = f"{u_today}/grafik-na-zavtra"
+
     try:
         r1 = s.get(u_today, timeout=20)
-        r2 = s.get(u_tomorrow, timeout=20)
+        if not r1.ok:
+            if q == "1.1":
+                log(f"  [main] {q}: HTTP {r1.status_code}")
+            return {'today': None, 'tomorrow': None}
+
+        today_slots, tomorrow_slots, meta = parse_main_html(r1.text, expected_date=today_iso)
+
+        if q == "1.1":
+            log(
+                f"  [main] {q}: HTTP {r1.status_code}, len={len(r1.text)}, "
+                f"mode={meta['mode']}, date={meta['date'] or '-'}"
+                f"{' (MISMATCH)' if meta['date_mismatch'] else ''}"
+            )
+
+        # Якщо у data-schedule-tomorrow не було відключень, пробуємо окрему сторінку /grafik-na-zavtra
+        if tomorrow_slots is None:
+            try:
+                r2 = s.get(u_tomorrow, timeout=20)
+                if r2.ok:
+                    tm_slots, _, _ = parse_main_html(r2.text, expected_date=tomorrow_iso)
+                    if tm_slots is not None:
+                        tomorrow_slots = tm_slots
+            except Exception as e:
+                log(f"  [main] {q} tomorrow error: {type(e).__name__}")
+
         return {
-            'today': parse_main_html(r1.text) if r1.ok else None,
-            'tomorrow': parse_main_html(r2.text) if r2.ok else None,
+            'today': today_slots,
+            'tomorrow': tomorrow_slots,
         }
     except Exception as e:
         log(f"  [main] {q} error: {type(e).__name__}")
@@ -177,6 +262,13 @@ def parse_reserve_block(soup, block_id):
         txt = span.get_text(" ", strip=True)
         if parse_time_slot(txt):
             intervals.append(txt)
+
+    if not intervals:
+        # Додатковий фолбек, якщо спани вкладені глибше
+        for span in summary.find_all('span'):
+            txt = span.get_text(" ", strip=True)
+            if parse_time_slot(txt) and txt not in intervals:
+                intervals.append(txt)
 
     return intervals_to_slots(intervals)
 
@@ -231,7 +323,8 @@ def fetch_source_reserve_all_playwright():
                 browser.close()
                 return empty_res
 
-            res[first_q] = parse_reserve_rendered_html(page.content())
+            first_html = page.content()
+            res[first_q] = parse_reserve_rendered_html(first_html)
 
             for q in ALL_QUEUE_KEYS[1:]:
                 switched = False
@@ -256,7 +349,8 @@ def fetch_source_reserve_all_playwright():
 
             browser.close()
             ok_count = sum(1 for v in res.values() if v['today'] is not None or v['tomorrow'] is not None)
-            log(f"  [reserve] Playwright OK: {ok_count}/12 черг")
+            outage_count = sum(1 for v in res.values() if has_outages(v['today']) or has_outages(v['tomorrow']))
+            log(f"  [reserve] Playwright OK: {ok_count}/12 черг (з відключеннями: {outage_count})")
             return res
 
     except Exception as e:
@@ -411,6 +505,8 @@ def main():
     td = now.replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=KYIV_TZ)
     tm = td + timedelta(days=1)
 
+    today_iso = td.strftime('%Y-%m-%d')
+    tomorrow_iso = tm.strftime('%Y-%m-%d')
     tts_str = str(int(td.timestamp()))
     tmt_str = str(int(tm.timestamp()))
 
@@ -427,7 +523,7 @@ def main():
 
     with ThreadPoolExecutor(max_workers=7) as executor:
         f_reserve_all = executor.submit(fetch_source_reserve_all_playwright)
-        main_futures = {q: executor.submit(fetch_source_main, s, q) for q in ALL_QUEUE_KEYS}
+        main_futures = {q: executor.submit(fetch_source_main, s, q, today_iso, tomorrow_iso) for q in ALL_QUEUE_KEYS}
 
         reserve_all = f_reserve_all.result()
         main_all = {q: main_futures[q].result() for q in ALL_QUEUE_KEYS}
