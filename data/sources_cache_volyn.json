@@ -283,7 +283,7 @@
     "GPV6.1": {
       "image_api": {
         "1": "yes",
-        "10": "no",
+        "10": "yes",
         "11": "yes",
         "12": "yes",
         "13": "yes",
@@ -305,13 +305,13 @@
         "6": "yes",
         "7": "yes",
         "8": "yes",
-        "9": "no"
+        "9": "yes"
       }
     },
     "GPV6.2": {
       "image_api": {
         "1": "yes",
-        "10": "no",
+        "10": "yes",
         "11": "yes",
         "12": "yes",
         "13": "yes",
@@ -333,11 +333,11 @@
         "6": "yes",
         "7": "yes",
         "8": "yes",
-        "9": "no"
+        "9": "yes"
       }
     },
-    "_image_url": "https://api-voe-poweron.inneti.net/media/2026/12/6b24411a7a5a4_GPV.png",
-    "_update_str": "17.12.2026 22:07"
+    "_image_url": "https://api-voe-poweron.inneti.net/media/2026/12/6b24c38fe20c8_GPV.png",
+    "_update_str": "18.12.2026 07:24"
   },
   "1797631200": {
     "GPV1.1": {},
