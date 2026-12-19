@@ -206,7 +206,7 @@ def fetch_source_main(s, q, today_iso, tomorrow_iso):
 
     base = SOURCE_MAIN_URL if SOURCE_MAIN_URL.endswith('/') else f"{SOURCE_MAIN_URL}/"
     slug = q.replace('.', '-')
-    u_today = f"{base}{slug}"
+    u_today = f"{SOURCE_MAIN_URL}{slug}"
     u_tomorrow = f"{u_today}/grafik-na-zavtra"
 
     try:
