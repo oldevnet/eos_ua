@@ -69,7 +69,7 @@ jobs:
           git config --local user.name "github-actions[bot]"
 
           # Додаємо чистий JSON та кеш джерел (data/sources_cache.json)
-          git add data/ || echo "No data changes"
+          git add data/Vinnytsiaoblenerho.json data/sources_cache.json || echo "No data changes"
 
           # Додаємо картинки та папку hash зі станами рендерерів
           mkdir -p images/Vinnytsiaoblenerho
@@ -78,9 +78,18 @@ jobs:
           # Коміт тільки при змінах
           if ! git diff --quiet --cached; then
             git commit -m "🔄 Sync(vinnytsia): Data & Images [$(TZ='Europe/Kyiv' date +'%H:%M')]"
-            git pull --rebase origin "${{ github.ref_name }}"
-            git push origin "HEAD:${{ github.ref_name }}"
-            echo "✅ Pushed to ${{ github.ref_name }}!"
+
+            for i in {1..5}; do
+              if git pull --rebase origin "${{ github.ref_name }}" && git push origin "HEAD:${{ github.ref_name }}"; then
+                echo "✅ Pushed to ${{ github.ref_name }} on attempt $i!"
+                exit 0
+              fi
+              echo "⚠️ Push conflict (attempt $i/5), retrying..."
+              sleep $(( RANDOM % 4 + 2 ))
+            done
+
+            echo "❌ Failed to push after 5 attempts"
+            exit 1
           else
             echo "ℹ️ No changes → Skip commit"
           fi
