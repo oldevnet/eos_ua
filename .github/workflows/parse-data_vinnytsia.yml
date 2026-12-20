@@ -25,9 +25,10 @@ jobs:
           pip install requests beautifulsoup4 lxml playwright
           playwright install chromium
 
-      - name: 🔄 Parse Vinnytsia
+      - name: 🔄 Parse Dual-Source Data
         env:
-          SOURCE_ALERTS_URL: ${{ secrets.SOURCE_ALERTS_URL }}
+          SOURCE_MAIN_URL: ${{ secrets.SOURCE_MAIN_URL }}
+          SOURCE_RESERVE_URL: ${{ secrets.SOURCE_RESERVE_URL }}
         run: |
           mkdir -p data
           python scripts/parser_vinnytsia.py
@@ -36,7 +37,7 @@ jobs:
         run: |
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Action"
-          git add data/Vinnytsiaoblenerho.json
+          git add data/Vinnytsiaoblenerho.json data/sources_cache.json
           if ! git diff --quiet --cached; then
             git commit -m "🔄 Update JSON data [$(date +%H:%M)]"
             git pull --rebase
