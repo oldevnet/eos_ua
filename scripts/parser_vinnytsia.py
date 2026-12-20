@@ -1,19 +1,14 @@
 #!/usr/bin/env python3
 """
-🔌 GPV VOE Вінниця - Dual-Source Parser (HTML + Playwright DOM)
-Одночасно опитує основне та резервне джерела, зберігає кеш станів у data/sources_cache_vinnytsia.json,
-а результуючий графік → data/Vinnytsiaoblenerho.json
+🔌 GPV VOE Вінниця - Single-Source Parser (Playwright DOM)
+Парсить графіки відключень із SOURCE_ALERTS_URL (GitHub Secret) → data/Vinnytsiaoblenerho.json
 """
 import json
 import os
 import sys
 import re
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone, timedelta
 from bs4 import BeautifulSoup
-import requests
-from requests.adapters import HTTPAdapter
-from urllib3.util.retry import Retry
 
 try:
     from playwright.sync_api import sync_playwright
@@ -27,9 +22,9 @@ def log(msg):
     sys.stdout.flush()
 
 
-# Конфігурація джерел зі змінних оточення (GitHub Secrets / .env)
-SOURCE_MAIN_URL = os.environ.get("SOURCE_MAIN_URL", "").strip()
-SOURCE_RESERVE_URL = os.environ.get("SOURCE_RESERVE_URL", "").strip()
+# Базовий URL джерела виключно зі змінної оточення (GitHub Secrets / .env)
+_raw_url = os.environ.get("SOURCE_ALERTS_URL", "").strip()
+BASE_URL = (_raw_url.rstrip("/") + "/") if _raw_url else ""
 
 QUEUE_MAPPING = {
     "1.1": "1.1", "1.2": "1.2",
@@ -44,7 +39,6 @@ QUEUE_TO_GPV = {k: f"GPV{k}" for k in QUEUE_MAPPING}
 ALL_QUEUE_KEYS = list(QUEUE_MAPPING)
 KYIV_TZ = timezone(timedelta(hours=2))
 OUTPUT_FILE = "data/Vinnytsiaoblenerho.json"
-SOURCES_CACHE_FILE = "data/sources_cache_vinnytsia.json"
 
 PRESET_TIME_ZONE = {
     str(i): [f"{i-1:02d}-{i:02d}", f"{i-1:02d}:00", f"{i:02d}:00"]
@@ -58,26 +52,6 @@ PRESET_TIME_TYPE = {
     "first": "Світла не буде перші 30 хв.",
     "second": "Світла не буде другі 30 хв"
 }
-
-
-def create_session():
-    s = requests.Session()
-    retry_strategy = Retry(
-        total=3,
-        backoff_factor=0.5,
-        status_forcelist=[429, 500, 502, 503, 504]
-    )
-    adapter = HTTPAdapter(max_retries=retry_strategy, pool_connections=25, pool_maxsize=25)
-    s.mount('http://', adapter)
-    s.mount('https://', adapter)
-    s.headers.update({
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        'Accept-Language': 'uk-UA,uk;q=0.9,en;q=0.8',
-        'Cache-Control': 'no-cache, no-store, must-revalidate',
-        'Pragma': 'no-cache',
-    })
-    return s
 
 
 # --- Допоміжні функції перетворення часу у слоти ---
@@ -96,7 +70,7 @@ def hour_to_slot(h):
 
 
 def intervals_to_slots(time_strings):
-    """Перетворює список рядків виду ['08:00-10:00', '22:00-24:00'] у слоти 1..24."""
+    """Перетворює список рядків виду ['12:00-14:00', '18:00-20:00'] у слоти 1..24."""
     slots = {str(i): "yes" for i in range(1, 25)}
     for raw_t in time_strings:
         t = parse_time_slot(raw_t)
@@ -130,76 +104,80 @@ def has_outages(slots):
     return bool(slots) and any(v != "yes" for v in slots.values())
 
 
-# --- Парсер основного джерела (HTML) ---
+# --- Парсер DOM (.day-timeline) ---
 
-def parse_main_html(html):
-    soup = BeautifulSoup(html, 'html.parser')
+def extract_intervals_from_segments(timeline_div):
+    """Резервний парсинг інтервалів зі style='left: X%; width: Y%;' у .outage-segment."""
     intervals = []
-    for el in soup.select('div.bz-schedule-slot.bz-schedule-slot--off'):
-        ts = el.select_one('.bz-schedule-slot__time')
-        if ts:
-            intervals.append(ts.get_text(strip=True))
+    for seg in timeline_div.select("span.outage-segment"):
+        style = seg.get("style", "")
+        m_left = re.search(r'left:\s*([\d.]+)%', style)
+        m_width = re.search(r'width:\s*([\d.]+)%', style)
+        if not (m_left and m_width):
+            continue
+        left_pct = float(m_left.group(1))
+        width_pct = float(m_width.group(1))
+        start_min = round((left_pct / 100.0) * 1440 / 30) * 30
+        end_min = round(((left_pct + width_pct) / 100.0) * 1440 / 30) * 30
+        sh, sm = divmod(start_min, 60)
+        eh, em = divmod(min(end_min, 1440), 60)
+        intervals.append(f"{sh:02d}:{sm:02d}-{eh:02d}:{em:02d}")
+    return intervals
+
+
+def parse_timeline_html(html, label=""):
+    """
+    Витягує інтервали відключень із <div class="day-timeline" aria-label="...">.
+    Повертає словник слотів 1..24 або None, якщо блок .day-timeline не знайдено.
+    """
+    soup = BeautifulSoup(html, 'html.parser')
+    timeline = soup.select_one('div.day-timeline')
+    if not timeline:
+        log(f"    [debug] {label}: div.day-timeline не знайдено")
+        return None
+
+    aria_label = timeline.get('aria-label', '').strip()
+    segments_count = len(timeline.select('span.outage-segment'))
+    intervals = []
+
+    if aria_label:
+        m = re.search(r'Відключення за графіком:\s*([^.]*)\.', aria_label, re.IGNORECASE | re.DOTALL)
+        if m:
+            intervals = re.findall(r'\d{1,2}:\d{2}\s*[––\-\s–]\s*\d{1,2}:\d{2}', m.group(1))
+        elif 'відключень немає' in aria_label.lower() or 'не заплановано' in aria_label.lower():
+            intervals = []
+        else:
+            all_matches = re.findall(r'\d{1,2}:\d{2}\s*[––\-\s–]\s*\d{1,2}:\d{2}', aria_label)
+            intervals = [x for x in all_matches if not re.match(r'^00:00\s*[––\-–]\s*24:00$', x)]
+
+    if not intervals and segments_count > 0:
+        intervals = extract_intervals_from_segments(timeline)
+
+    # Діагностика в лог, щоб бачити, що реально прийшло зі сторінки
+    log(f"    [debug] {label}: segments={segments_count} | intervals={intervals} | aria='{aria_label[:120]}'")
+
     return intervals_to_slots(intervals)
 
 
-def fetch_source_main(s, q):
-    if not SOURCE_MAIN_URL:
-        return {'today': None, 'tomorrow': None}
-    slug = q.replace('.', '-')
-    u_today = f"{SOURCE_MAIN_URL}{slug}"
-    u_tomorrow = f"{u_today}/grafik-na-zavtra"
+def fetch_page_slots(page, url, label=""):
     try:
-        r1 = s.get(u_today, timeout=20)
-        r2 = s.get(u_tomorrow, timeout=20)
-        return {
-            'today': parse_main_html(r1.text) if r1.ok else None,
-            'tomorrow': parse_main_html(r2.text) if r2.ok else None,
-        }
+        page.goto(url, wait_until="domcontentloaded", timeout=30000)
+        page.wait_for_selector("div.day-timeline", timeout=15000)
+        page.wait_for_timeout(800)
+        return parse_timeline_html(page.content(), label=label)
     except Exception as e:
-        log(f"  [main] {q} error: {type(e).__name__}")
-        return {'today': None, 'tomorrow': None}
-
-
-# --- Парсер резервного джерела (Playwright DOM) ---
-
-def parse_reserve_block(soup, block_id):
-    """Витягує інтервали відключень із відрендереного DOM-блоку #today-schedule або #tomorrow-schedule."""
-    block = soup.find('div', id=block_id)
-    if not block:
+        title = ""
+        try:
+            title = page.title()
+        except Exception:
+            pass
+        log(f"  [error] {label}: {type(e).__name__}: {e} | title='{title}'")
         return None
 
-    summary = block.find('div', attrs={'data-testid': 'outage-summary'})
-    if not summary:
-        return None
-
-    intervals = []
-    for span in summary.find_all('span', recursive=False):
-        txt = span.get_text(" ", strip=True)
-        if parse_time_slot(txt):
-            intervals.append(txt)
-
-    return intervals_to_slots(intervals)
-
-
-def parse_reserve_rendered_html(html):
-    soup = BeautifulSoup(html, 'html.parser')
-    return {
-        'today': parse_reserve_block(soup, 'today-schedule'),
-        'tomorrow': parse_reserve_block(soup, 'tomorrow-schedule'),
-    }
-
-
-def fetch_source_reserve_all_playwright():
-    """
-    Відкриває URL резервного джерела у headless Chromium,
-    чекає рендеру DOM (#today-schedule), а потім швидко перемикає всі 12 черг.
-    """
+def fetch_all_queues():
     empty_res = {q: {'today': None, 'tomorrow': None} for q in ALL_QUEUE_KEYS}
-    if not SOURCE_RESERVE_URL:
-        log("  [reserve] SOURCE_RESERVE_URL не задано")
-        return empty_res
     if not HAS_PLAYWRIGHT:
-        log("  [reserve] Playwright не встановлено")
+        log("❌ Playwright не встановлено")
         return empty_res
 
     res = {}
@@ -208,6 +186,7 @@ def fetch_source_reserve_all_playwright():
             browser = p.chromium.launch(
                 headless=True,
                 args=[
+                    "--disable-http2",
                     "--disable-blink-features=AutomationControlled",
                     "--no-sandbox",
                     "--disable-dev-shm-usage",
@@ -221,50 +200,34 @@ def fetch_source_reserve_all_playwright():
             context.add_init_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
             page = context.new_page()
 
-            first_q = ALL_QUEUE_KEYS[0]
-            page.goto(f"{SOURCE_RESERVE_URL}{first_q}", wait_until="domcontentloaded", timeout=30000)
+            for q in ALL_QUEUE_KEYS:
+                u_today = f"{BASE_URL}{q}"
+                u_tomorrow = f"{BASE_URL}{q}/zavtra"
 
-            try:
-                page.wait_for_selector("#today-schedule [data-testid='outage-summary']", timeout=20000)
-            except Exception:
-                log("  [reserve] Таймаут очікування DOM")
-                browser.close()
-                return empty_res
+                today_slots = fetch_page_slots(page, u_today, label=f"{q} today")
+                tomorrow_slots = fetch_page_slots(page, u_tomorrow, label=f"{q} tomorrow")
 
-            res[first_q] = parse_reserve_rendered_html(page.content())
-
-            for q in ALL_QUEUE_KEYS[1:]:
-                switched = False
-                btn = page.locator("button", has_text=re.compile(rf"^\s*{re.escape(q)}\s*$")).first
-                if btn.count() > 0:
-                    try:
-                        btn.click(timeout=2000)
-                        page.wait_for_function(
-                            f"() => new URLSearchParams(window.location.search).get('group') === '{q}'",
-                            timeout=3000
-                        )
-                        page.wait_for_timeout(150)
-                        switched = True
-                    except Exception:
-                        switched = False
-
-                if not switched:
-                    page.goto(f"{SOURCE_RESERVE_URL}{q}", wait_until="domcontentloaded", timeout=20000)
-                    page.wait_for_selector("#today-schedule [data-testid='outage-summary']", timeout=10000)
-
-                res[q] = parse_reserve_rendered_html(page.content())
+                res[q] = {
+                    'today': today_slots,
+                    'tomorrow': tomorrow_slots,
+                }
+                t_status = "OK" if today_slots is not None else "FAIL"
+                tm_status = "OK" if tomorrow_slots is not None else "FAIL"
+                log(
+                    f"  Черга {q:3s} | "
+                    f"Сьогодні: {t_status} ({'є відкл.' if has_outages(today_slots) else 'світло'}) | "
+                    f"Завтра: {tm_status} ({'є відкл.' if has_outages(tomorrow_slots) else 'світло'})"
+                )
 
             browser.close()
-            ok_count = sum(1 for v in res.values() if v['today'] is not None or v['tomorrow'] is not None)
-            log(f"  [reserve] Playwright OK: {ok_count}/12 черг")
             return res
 
     except Exception as e:
-        log(f"  [reserve] Playwright error: {type(e).__name__}")
+        log(f"❌ Playwright error: {type(e).__name__}")
         return empty_res
 
 
-# --- Завантаження та збереження станів (окремо JSON і кеш джерел) ---
+# --- Завантаження та збереження JSON ---
 
 def load_previous_data():
     if not os.path.exists(OUTPUT_FILE):
@@ -275,77 +238,6 @@ def load_previous_data():
         return raw.get("fact", {}).get("data", {})
     except Exception:
         return {}
-
-
-def load_sources_cache():
-    if not os.path.exists(SOURCES_CACHE_FILE):
-        return {}
-    try:
-        with open(SOURCES_CACHE_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        return data if isinstance(data, dict) else {}
-    except Exception:
-        return {}
-
-
-def save_sources_cache(cache):
-    os.makedirs("data", exist_ok=True)
-    with open(SOURCES_CACHE_FILE, "w", encoding="utf-8") as f:
-        json.dump(cache, f, ensure_ascii=False, indent=2, sort_keys=True)
-
-
-def pick_best_slots(sources_slots, prev_merged_slots, prev_per_source):
-    """
-    Зіставляє два джерела з їхніми попередніми станами із data/sources_cache_vinnytsia.json:
-    1. Якщо обидва джерела доступні, мають відключення і ЗБІГАЮТЬСЯ між собою — це 100% актуальний графік.
-    2. Якщо одне з джерел оновилося відносно свого попереднього стану (або з'явилося вперше для цієї дати)
-       і відрізняється від поточного JSON — беремо його першим.
-    3. Інакше утримуємо поточний збережений графік (prev_merged_slots), щоб застарілий сайт не відкотив зміни.
-    """
-    valid_sources = {name: sl for name, sl in sources_slots.items() if sl is not None}
-    non_empty = {name: sl for name, sl in valid_sources.items() if has_outages(sl)}
-
-    if len(non_empty) >= 2:
-        unique_schedules = list(non_empty.values())
-        if all(sl == unique_schedules[0] for sl in unique_schedules[1:]):
-            names_label = "+".join(non_empty.keys())
-            status = "synced" if unique_schedules[0] != prev_merged_slots else "ok"
-            return unique_schedules[0], f"{names_label} ({status})"
-
-    changed_non_empty = []
-    for name, sl in non_empty.items():
-        old_src_sl = prev_per_source.get(name)
-        if old_src_sl is None or sl != old_src_sl:
-            changed_non_empty.append((name, sl))
-
-    if changed_non_empty:
-        for name, sl in changed_non_empty:
-            if sl != prev_merged_slots:
-                return sl, f"{name} (updated)"
-        name, sl = changed_non_empty[0]
-        return sl, f"{name} (synced)"
-
-    if prev_merged_slots and has_outages(prev_merged_slots):
-        if valid_sources and not non_empty and all(
-            prev_per_source.get(name) is not None and valid_sources[name] != prev_per_source[name]
-            for name in valid_sources
-        ):
-            first_name = next(iter(valid_sources))
-            return valid_sources[first_name], f"{first_name} (cleared)"
-
-        matching = [name for name, sl in non_empty.items() if sl == prev_merged_slots]
-        src_label = "+".join(matching) if matching else "cached"
-        return prev_merged_slots, src_label
-
-    if non_empty:
-        first_name = next(iter(non_empty))
-        return non_empty[first_name], first_name
-
-    if valid_sources:
-        first_name = next(iter(valid_sources))
-        return valid_sources[first_name], f"{first_name} (empty)"
-
-    return {str(i): "yes" for i in range(1, 25)}, "fallback"
 
 
 def transform_to_gpv(qd, now, include_tomorrow=False):
@@ -403,9 +295,11 @@ def save_results(qd_list, now, had_prev_tomorrow=False):
 
 
 def main():
-    log("🔌 GPV ВОЕ ВІННИЦЯ - Dual-Source Parser (Main + Reserve)")
-    if not SOURCE_MAIN_URL:
-        log("⚠️ Увага: SOURCE_MAIN_URL не задано")
+    if not BASE_URL:
+        log("❌ SOURCE_ALERTS_URL не задано у змінних оточення (GitHub Secrets)")
+        sys.exit(1)
+
+    log("🔌 GPV ВОЕ ВІННИЦЯ - Parser (Playwright DOM)")
 
     now = datetime.now(KYIV_TZ)
     td = now.replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=KYIV_TZ)
@@ -416,66 +310,28 @@ def main():
 
     prev_data = load_previous_data()
     had_prev_tomorrow = tmt_str in prev_data
-    sources_cache = load_sources_cache()
 
-    valid_ts = {tts_str, tmt_str}
-    clean_cache = {ts: val for ts, val in sources_cache.items() if ts in valid_ts}
-    clean_cache.setdefault(tts_str, {})
-    clean_cache.setdefault(tmt_str, {})
-
-    s = create_session()
-
-    with ThreadPoolExecutor(max_workers=7) as executor:
-        f_reserve_all = executor.submit(fetch_source_reserve_all_playwright)
-        main_futures = {q: executor.submit(fetch_source_main, s, q) for q in ALL_QUEUE_KEYS}
-
-        reserve_all = f_reserve_all.result()
-        main_all = {q: main_futures[q].result() for q in ALL_QUEUE_KEYS}
+    all_res = fetch_all_queues()
+    empty_day = {str(i): "yes" for i in range(1, 25)}
 
     qdata = []
     for q in ALL_QUEUE_KEYS:
         gpv_key = QUEUE_TO_GPV[q]
         prev_today = prev_data.get(tts_str, {}).get(gpv_key)
         prev_tomorrow = prev_data.get(tmt_str, {}).get(gpv_key)
-        cache_today_q = clean_cache[tts_str].get(gpv_key, {})
-        cache_tomorrow_q = clean_cache[tmt_str].get(gpv_key, {})
 
-        r_main = main_all[q]
-        r_reserve = reserve_all[q]
+        r_today = all_res[q]['today']
+        r_tomorrow = all_res[q]['tomorrow']
 
-        today_candidates = {
-            'main': r_main['today'],
-            'reserve': r_reserve['today'],
-        }
-        tomorrow_candidates = {
-            'main': r_main['tomorrow'],
-            'reserve': r_reserve['tomorrow'],
-        }
+        final_today = r_today if r_today is not None else (prev_today or dict(empty_day))
+        final_tomorrow = r_tomorrow if r_tomorrow is not None else (prev_tomorrow or dict(empty_day))
 
-        best_today, src_today = pick_best_slots(today_candidates, prev_today, cache_today_q)
-        best_tomorrow, src_tomorrow = pick_best_slots(tomorrow_candidates, prev_tomorrow, cache_tomorrow_q)
-
-        new_cache_today = dict(cache_today_q)
-        for name, sl in today_candidates.items():
-            if sl is not None:
-                new_cache_today[name] = sl
-
-        new_cache_tomorrow = dict(cache_tomorrow_q)
-        for name, sl in tomorrow_candidates.items():
-            if sl is not None:
-                new_cache_tomorrow[name] = sl
-
-        clean_cache[tts_str][gpv_key] = new_cache_today
-        clean_cache[tmt_str][gpv_key] = new_cache_tomorrow
-
-        log(f"Черга {q:3s} | Сьогодні: {src_today:24s} | Завтра: {src_tomorrow}")
         qdata.append({
             'queue_key': q,
-            'today_slots': best_today,
-            'tomorrow_slots': best_tomorrow,
+            'today_slots': final_today,
+            'tomorrow_slots': final_tomorrow,
         })
 
-    save_sources_cache(clean_cache)
     save_results(qdata, now, had_prev_tomorrow=had_prev_tomorrow)
     log("🎉 ГОТОВО!")
 
