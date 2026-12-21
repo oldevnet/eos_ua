@@ -27,35 +27,11 @@ jobs:
       - name: 📦 Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install requests beautifulsoup4 lxml playwright matplotlib numpy pillow
-          playwright install chromium
-
-      - name: 🔎 Test curl_cffi
-        env:
-          SOURCE_ALERTS_URL: ${{ secrets.SOURCE_ALERTS_URL }}
-          CHERNIVTSI_PROXY: ${{ secrets.CHERNIVTSI_PROXY }}
-        run: |
-          pip install -q curl_cffi
-          python - << 'EOF'
-          import os
-          from curl_cffi import requests
-
-          url = os.environ["SOURCE_ALERTS_URL"].rstrip("/") + "/1.1"
-          proxy = os.environ.get("CHERNIVTSI_PROXY", "").strip()
-          proxies = {"http": proxy, "https": proxy} if proxy else None
-
-          try:
-              r = requests.get(url, impersonate="chrome131", proxies=proxies, timeout=15)
-              print("STATUS:", r.status_code)
-              print(r.text[:500])
-          except Exception as e:
-              print("ERROR:", type(e).__name__, e)
-          EOF
+          pip install requests beautifulsoup4 lxml matplotlib numpy pillow
 
       - name: 🔄 Parse Vinnytsia (scripts/parser_vinnytsia.py)
         env:
-          SOURCE_ALERTS_URL: ${{ secrets.SOURCE_ALERTS_URL }}
-          CHERNIVTSI_PROXY: ${{ secrets.CHERNIVTSI_PROXY }}
+          SOURCE_TG_URL: ${{ secrets.SOURCE_TG_URL }}
         run: |
           mkdir -p data
           echo "🚀 Running scripts/parser_vinnytsia.py..."
@@ -91,15 +67,11 @@ jobs:
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
 
-          # Додаємо чистий JSON та кеш джерел (data/sources_cache_vinnytsia.json)
           [ -f data/Vinnytsiaoblenerho.json ] && git add data/Vinnytsiaoblenerho.json
-          [ -f data/sources_cache_vinnytsia.json ] && git add data/sources_cache_vinnytsia.json
 
-          # Додаємо картинки та папку hash зі станами рендерерів
           mkdir -p images/Vinnytsiaoblenerho
           git add images/Vinnytsiaoblenerho/
 
-          # Коміт тільки при змінах
           if ! git diff --quiet --cached; then
             git commit -m "🔄 Sync(vinnytsia): Data & Images [$(TZ='Europe/Kyiv' date +'%H:%M')]"
 
