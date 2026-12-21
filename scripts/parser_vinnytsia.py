@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """
-🔌 GPV VOE Вінниця - Single-Source Parser (Playwright DOM)
+🔌 GPV VOE Вінниця - Single-Source Parser (Playwright DOM + SOCKS5 Proxy)
 Парсить графіки відключень із SOURCE_ALERTS_URL (GitHub Secret) → data/Vinnytsiaoblenerho.json
 """
 import json
 import os
 import sys
 import re
+from urllib.parse import urlparse
 from datetime import datetime, timezone, timedelta
 from bs4 import BeautifulSoup
 
@@ -52,6 +53,25 @@ PRESET_TIME_TYPE = {
     "first": "Світла не буде перші 30 хв.",
     "second": "Світла не буде другі 30 хв"
 }
+
+
+# --- Проксі ---
+
+def get_playwright_proxy():
+    raw = os.environ.get("CHERNIVTSI_PROXY", "").strip()
+    if not raw:
+        return None
+    if "://" not in raw:
+        raw = f"socks5://{raw}"
+    u = urlparse(raw)
+    if not u.hostname or not u.port:
+        return None
+    proxy = {"server": f"{u.scheme}://{u.hostname}:{u.port}"}
+    if u.username:
+        proxy["username"] = u.username
+    if u.password:
+        proxy["password"] = u.password
+    return proxy
 
 
 # --- Допоміжні функції перетворення часу у слоти ---
@@ -153,7 +173,6 @@ def parse_timeline_html(html, label=""):
     if not intervals and segments_count > 0:
         intervals = extract_intervals_from_segments(timeline)
 
-    # Діагностика в лог, щоб бачити, що реально прийшло зі сторінки
     log(f"    [debug] {label}: segments={segments_count} | intervals={intervals} | aria='{aria_label[:120]}'")
 
     return intervals_to_slots(intervals)
@@ -174,24 +193,35 @@ def fetch_page_slots(page, url, label=""):
         log(f"  [error] {label}: {type(e).__name__}: {e} | title='{title}'")
         return None
 
+
 def fetch_all_queues():
     empty_res = {q: {'today': None, 'tomorrow': None} for q in ALL_QUEUE_KEYS}
     if not HAS_PLAYWRIGHT:
         log("❌ Playwright не встановлено")
         return empty_res
 
+    proxy_cfg = get_playwright_proxy()
+    if proxy_cfg:
+        log(f"🌐 Використовуємо проксі: {proxy_cfg['server']}")
+    else:
+        log("⚠️ CHERNIVTSI_PROXY не задано — запит піде напряму")
+
     res = {}
     try:
         with sync_playwright() as p:
-            browser = p.chromium.launch(
-                headless=True,
-                args=[
+            launch_kwargs = {
+                "headless": True,
+                "args": [
                     "--disable-http2",
                     "--disable-blink-features=AutomationControlled",
                     "--no-sandbox",
                     "--disable-dev-shm-usage",
-                ]
-            )
+                ],
+            }
+            if proxy_cfg:
+                launch_kwargs["proxy"] = proxy_cfg
+
+            browser = p.chromium.launch(**launch_kwargs)
             context = browser.new_context(
                 user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
                 locale="uk-UA",
@@ -223,7 +253,7 @@ def fetch_all_queues():
             return res
 
     except Exception as e:
-        log(f"❌ Playwright error: {type(e).__name__}")
+        log(f"❌ Playwright error: {type(e).__name__}: {e}")
         return empty_res
 
 
@@ -299,7 +329,7 @@ def main():
         log("❌ SOURCE_ALERTS_URL не задано у змінних оточення (GitHub Secrets)")
         sys.exit(1)
 
-    log("🔌 GPV ВОЕ ВІННИЦЯ - Parser (Playwright DOM)")
+    log("🔌 GPV ВОЕ ВІННИЦЯ - Parser (Playwright DOM + Proxy)")
 
     now = datetime.now(KYIV_TZ)
     td = now.replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=KYIV_TZ)
