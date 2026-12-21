@@ -30,9 +30,18 @@ jobs:
           pip install requests beautifulsoup4 lxml playwright matplotlib numpy pillow
           playwright install chromium
 
+      - name: 🔎 Test curl via proxy
+        env:
+          SOURCE_ALERTS_URL: ${{ secrets.SOURCE_ALERTS_URL }}
+          CHERNIVTSI_PROXY: ${{ secrets.CHERNIVTSI_PROXY }}
+        run: |
+          BASE_URL="${SOURCE_ALERTS_URL%/}/"
+          curl -v --max-time 15 --proxy "$CHERNIVTSI_PROXY" -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" "${BASE_URL}1.1" | head -c 500 || true
+
       - name: 🔄 Parse Vinnytsia (scripts/parser_vinnytsia.py)
         env:
           SOURCE_ALERTS_URL: ${{ secrets.SOURCE_ALERTS_URL }}
+          CHERNIVTSI_PROXY: ${{ secrets.CHERNIVTSI_PROXY }}
         run: |
           mkdir -p data
           echo "🚀 Running scripts/parser_vinnytsia.py..."
@@ -69,7 +78,8 @@ jobs:
           git config --local user.name "github-actions[bot]"
 
           # Додаємо чистий JSON та кеш джерел (data/sources_cache_vinnytsia.json)
-          git add data/Vinnytsiaoblenerho.json data/sources_cache_vinnytsia.json || echo "No data changes"
+          [ -f data/Vinnytsiaoblenerho.json ] && git add data/Vinnytsiaoblenerho.json
+          [ -f data/sources_cache_vinnytsia.json ] && git add data/sources_cache_vinnytsia.json
 
           # Додаємо картинки та папку hash зі станами рендерерів
           mkdir -p images/Vinnytsiaoblenerho
