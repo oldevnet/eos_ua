@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 🔌 GPV VOE Вінниця - Telegram Web Parser
-Парсить графіки ТІЛЬКИ для АТ «Вінницяобленерго» (ігнорує Укрзалізницю)
+Парсить графіки ТІЛЬКИ для АТ «Вінницяобленерго»
 → data/Vinnytsiaoblenerho.json
 """
 import json
@@ -68,7 +68,7 @@ def to_minutes(h, m):
 
 
 def apply_interval(slots, time_range, value="no"):
-    """Накладає інтервал (sh, sm, eh, em) зі значенням 'no', 'maybe' або 'yes' на словник слотів 1..24."""
+    """Накладає інтервал (sh, sm, eh, em) зі значенням 'no' або 'yes' на словник слотів 1..24."""
     sh, sm, eh, em = time_range
     start_slot = 1 if sh == 0 else sh + 1
     end_h = eh + 1 if em >= 30 else eh
@@ -98,14 +98,14 @@ def parse_post_text(text):
     Повертає (date_str, list_of_actions) або (None, []) якщо пост не для Вінницяобленерго.
     action: (queues, clear_ranges_list, new_range, value)
     """
-    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
-    if not lines:
-        return None, []
+    text = text.replace("\xa0", " ").replace("\u200b", "")
+    text_low = text.lower()
 
-    header = lines[0].lower()
-    if "вінницька область" not in header:
+    if "вінницька область" not in text_low:
         return None, []
-    if "вінницяобленерго" not in header:
+    if "укрзалізниця" in text_low:
+        return None, []
+    if "вінницяобленерго" not in text_low:
         return None, []
 
     date_match = re.search(r'(\d{2}\.\d{2}\.\d{4})', text)
@@ -113,8 +113,9 @@ def parse_post_text(text):
         return None, []
     date_str = date_match.group(1)
 
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     actions = []
-    for ln in lines[1:]:
+    for ln in lines:
         if not ln.lower().startswith(("черга", "черги")):
             continue
         queues = extract_queues(ln)
@@ -152,12 +153,10 @@ def parse_post_text(text):
                 if to_minutes(neh, nem) < to_minutes(oeh, oem):
                     clear_ranges.append((neh, nem, oeh, oem))
 
+        # Усі можливі відключення фіксуються як підтверджені ("no")
         if "скасувал" in body_low:
             actions.append((queues, clear_ranges, new_range, "yes"))
-        elif "можлив" in body_low:
-            actions.append((queues, clear_ranges, new_range, "maybe"))
         else:
-            # підтвердили, заплановано, додали, продовжили, перенесли (без слова "можливе")
             actions.append((queues, clear_ranges, new_range, "no"))
 
     return date_str, actions
@@ -177,7 +176,14 @@ def fetch_tg_posts(url):
         text_el = wrap.select_one(".tgme_widget_message_text")
         if not text_el:
             continue
-        text = text_el.get_text("\n", strip=True)
+
+        # Зберігаємо ТІЛЬКИ справжні переноси <br>, а не розриваємо <mark>/<b>/<span>
+        for br in text_el.find_all("br"):
+            br.replace_with("\n")
+
+        raw = text_el.get_text(" ")
+        lines = [re.sub(r'[ \t]+', ' ', ln).strip() for ln in raw.splitlines()]
+        text = "\n".join(ln for ln in lines if ln)
         posts.append((f"#{idx}", text))
 
     return posts
@@ -218,8 +224,14 @@ def main():
 
     applied_count = 0
     for tag, text in posts:
-        date_str, actions = parse_post_text(text)
-        if not date_str or not actions:
+        clean_text = text.replace("\xa0", " ").replace("\u200b", "")
+        preview = " | ".join(clean_text.splitlines()[:2])[:80]
+        date_str, actions = parse_post_text(clean_text)
+
+        if not date_str:
+            continue
+        if not actions:
+            log(f"  [skip-no-actions] {tag} → {date_str} | {preview}")
             continue
         if date_str not in by_date:
             continue
@@ -231,9 +243,15 @@ def main():
                     apply_interval(by_date[date_str][gpv_key], cr, "yes")
                 apply_interval(by_date[date_str][gpv_key], new_range, val)
         applied_count += 1
-        log(f"  [OK] {tag} → {date_str} ({len(actions)} змін)")
+        log(f"  [OK] {tag} → {date_str} ({len(actions)} змін) | {preview}")
 
     log(f"📊 Застосовано релевантних записів: {applied_count}")
+
+    if applied_count == 0 and posts:
+        log("🔍 Приклади отриманих записів (останні 3):")
+        for tag, text in posts[-3:]:
+            clean_preview = text.replace("\n", " | ").replace("\xa0", " ")[:120]
+            log(f"  {tag}: {clean_preview}")
 
     prev = load_previous_data()
     data = {}
@@ -267,7 +285,7 @@ def main():
 
     for q in QUEUE_KEYS:
         gpv_key = QUEUE_TO_GPV[q]
-        st = "є відкл./можл." if has_outages(data[today_ts][gpv_key]) else "світло"
+        st = "є відкл." if has_outages(data[today_ts][gpv_key]) else "світло"
         log(f"  Черга {q:3s}: {st}")
 
     log(f"✅ SAVED: {OUTPUT_FILE}")
