@@ -68,8 +68,8 @@ jobs:
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
 
-          # Додаємо чистий JSON та кеш джерел (data/sources_cache.json)
-          git add data/Vinnytsiaoblenerho.json data/sources_cache.json || echo "No data changes"
+          # Додаємо чистий JSON та кеш джерел (data/sources_cache_vinnytsia.json)
+          git add data/Vinnytsiaoblenerho.json data/sources_cache_vinnytsia.json || echo "No data changes"
 
           # Додаємо картинки та папку hash зі станами рендерерів
           mkdir -p images/Vinnytsiaoblenerho
