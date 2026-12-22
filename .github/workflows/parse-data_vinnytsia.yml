@@ -1,91 +1,67 @@
-name: 🔌 Update Vinnytsia Data & Images
+name: Parse Vinnytsia Schedule
 
 on:
-  workflow_call:
+  schedule:
+    - cron: "*/30 * * * *"
   workflow_dispatch:
 
 concurrency:
-  group: update-vinnytsia-data
+  group: parse-data-vinnytsia
   cancel-in-progress: false
 
 permissions:
   contents: write
 
 jobs:
-  update-all:
+  parse:
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
         with:
           fetch-depth: 1
 
-      - name: 🐍 Setup Python 3.11
+      - name: Set up Python 3.11
         uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: "3.11"
 
-      - name: 📦 Install dependencies
+      - name: Install system dependencies (Tesseract OCR)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tesseract-ocr tesseract-ocr-ukr
+
+      - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install requests beautifulsoup4 lxml matplotlib numpy pillow
+          pip install requests beautifulsoup4 lxml pillow pytesseract playwright
+          playwright install chromium
+          playwright install-deps chromium
 
-      - name: 🔄 Parse Vinnytsia (scripts/parser_vinnytsia.py)
+      - name: Run dual-source parser
         env:
+          Vinn_Data_Site: ${{ secrets.Vinn_Data_Site }}
           SOURCE_TG_URL: ${{ secrets.SOURCE_TG_URL }}
-        run: |
-          mkdir -p data
-          echo "🚀 Running scripts/parser_vinnytsia.py..."
-          python scripts/parser_vinnytsia.py
-          echo "✅ JSON ready: data/Vinnytsiaoblenerho.json"
-          ls -la data/
+        run: python scripts/parser_vinnytsia.py
 
-      - name: 🖼️ Generate Images from New Data
-        run: |
-          JSON_FILE="data/Vinnytsiaoblenerho.json"
-          OUT_DIR="images/Vinnytsiaoblenerho"
-
-          echo "🎨 Starting image generation..."
-          mkdir -p "$OUT_DIR"
-
-          if [ -f "scripts/render_png_vinnytsia.py" ]; then
-            echo "📊 Rendering per-queue charts..."
-            python scripts/render_png_vinnytsia.py --json "$JSON_FILE" --out "$OUT_DIR"
-          fi
-
-          if [ -f "scripts/render_png_all_today_vinnytsia.py" ]; then
-            echo "📊 Rendering TODAY overview..."
-            python scripts/render_png_all_today_vinnytsia.py --json "$JSON_FILE" --out "$OUT_DIR"
-          fi
-
-          if [ -f "scripts/render_png_all_tomorrow_vinnytsia.py" ]; then
-            echo "📊 Rendering TOMORROW overview..."
-            python scripts/render_png_all_tomorrow_vinnytsia.py --json "$JSON_FILE" --out "$OUT_DIR"
-          fi
-
-      - name: 📤 Commit & Push All Changes
+      - name: Commit and push JSON & cache
         run: |
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
 
           [ -f data/Vinnytsiaoblenerho.json ] && git add data/Vinnytsiaoblenerho.json
-
-          mkdir -p images/Vinnytsiaoblenerho
-          git add images/Vinnytsiaoblenerho/
+          [ -f data/sources_cache_vinnytsia.json ] && git add data/sources_cache_vinnytsia.json
 
           if ! git diff --quiet --cached; then
-            git commit -m "🔄 Sync(vinnytsia): Data & Images [$(TZ='Europe/Kyiv' date +'%H:%M')]"
-
+            git commit -m "chore(vinnytsia): update schedule & sources cache [$(TZ='Europe/Kyiv' date +'%H:%M')]"
             for i in {1..5}; do
               if git pull --rebase origin "${{ github.ref_name }}" && git push origin "HEAD:${{ github.ref_name }}"; then
-                echo "✅ Pushed to ${{ github.ref_name }} on attempt $i!"
                 exit 0
               fi
-              echo "⚠️ Push conflict (attempt $i/5), retrying..."
               sleep $(( RANDOM % 4 + 2 ))
             done
-
-            echo "❌ Failed to push after 5 attempts"
             exit 1
           else
-            echo "ℹ️ No changes → Skip commit"
+            echo "No changes → Skip commit"
           fi
