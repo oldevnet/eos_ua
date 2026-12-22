@@ -149,10 +149,6 @@ def find_bar_bounds(img: Image.Image, y: int) -> tuple[int, int]:
     return xs[0], xs[-1]
 
 
-def classify_rgb(r: int, g: int, b: int) -> str:
-    return "yes" if is_yellow(r, g, b) else "no"
-
-
 def extract_site_updated_at(img: Image.Image, today_dt: datetime) -> datetime | None:
     """
     Витягує дату/час оновлення з нижнього лівого кута картинки,
@@ -160,18 +156,14 @@ def extract_site_updated_at(img: Image.Image, today_dt: datetime) -> datetime | 
     Якщо текст/дата відсутні — повертає None.
     """
     w, h = img.size
-    # Нижній лівий блок (з запасом під різні роздільності)
     crop = img.crop((0, int(h * 0.80), int(w * 0.55), h)).convert("L")
-    # Збільшуємо в 3 рази для точнішого OCR
     crop = crop.resize((crop.width * 3, crop.height * 3), Image.Resampling.LANCZOS)
 
-    # Перевіряємо середню яскравість: якщо фон темний — інвертуємо
     avg_luma = sum(crop.getdata()) / max(1, crop.width * crop.height)
     if avg_luma < 128:
         crop = ImageOps.invert(crop)
 
     crop = ImageEnhance.Contrast(crop).enhance(2.5)
-    # Проста бінаризація для чіткого тексту
     crop = crop.point(lambda p: 0 if p < 210 else 255)
 
     try:
@@ -179,7 +171,6 @@ def extract_site_updated_at(img: Image.Image, today_dt: datetime) -> datetime | 
     except Exception:
         text = pytesseract.image_to_string(crop, lang="eng", config="--psm 6")
 
-    # Шукаємо шаблон DD.MM ... HH:MM (ігноруючи можливі OCR-хиби у слові "о")
     m = re.search(r'(\d{1,2})[.,](\d{1,2})\D{1,8}(\d{1,2})[:.;](\d{2})', text)
     if not m:
         return None
@@ -227,10 +218,19 @@ def parse_chart_image(img_bytes: bytes, today_dt: datetime) -> tuple[dict[str, s
 
         def sample_zone(cx: int) -> str:
             votes = {"yes": 0, "no": 0}
-            for dy in (-4, -2, 0, 2, 4):
-                px = max(0, min(w - 1, cx))
-                py = max(0, min(h - 1, y_sample + dy))
-                votes[classify_rgb(*img.getpixel((px, py)))] += 1
+            # Рахуємо ТІЛЬКИ жовті та сині/бузкові пікселі:
+            # чорні цифри та вертикальні розділювальні лінії повністю ігноруються
+            for dx in (-3, -1, 0, 1, 3):
+                for dy in (-6, -3, 0, 3, 6):
+                    px = max(0, min(w - 1, cx + dx))
+                    py = max(0, min(h - 1, y_sample + dy))
+                    r, g, b = img.getpixel((px, py))
+                    if is_yellow(r, g, b):
+                        votes["yes"] += 1
+                    elif is_outage_blue(r, g, b):
+                        votes["no"] += 1
+            if votes["yes"] == 0 and votes["no"] == 0:
+                return "yes"
             return "yes" if votes["yes"] >= votes["no"] else "no"
 
         first_half = sample_zone(cx1)
@@ -265,16 +265,6 @@ async def wait_for_chart_update(page, prev_src: str | None, timeout_ms: int = 10
 
 
 async def fetch_site_source(today_dt: datetime, tomorrow_dt: datetime) -> dict[str, dict]:
-    """
-    Повертає словник виду:
-    {
-      "<day_ts>": {
-        "updated_at": <unix_ts>,
-        "updated_str": "DD.MM.YYYY HH:MM",
-        "data": {"GPV1.1": {...}, ...}
-      }
-    }
-    """
     if not SITE_URL:
         log("⚠️ [SITE] Vinn_Data_Site не задано — пропускаю джерело сайту")
         return {}
@@ -612,7 +602,6 @@ async def main() -> None:
     site_fresh = await fetch_site_source(today_dt, tomorrow_dt)
     tg_fresh = fetch_tg_source(today_dt, tomorrow_dt)
 
-    # Оновлюємо кеш тільки для тих днів, де є валідні свіжі дані
     for ts_key, entry in site_fresh.items():
         old = cache["site"].get(ts_key)
         if not old or entry["updated_at"] >= old.get("updated_at", 0):
@@ -623,13 +612,11 @@ async def main() -> None:
         if not old or entry["updated_at"] >= old.get("updated_at", 0):
             cache["tg"][ts_key] = entry
 
-    # Чистимо старі дні з кешу (лишаємо тільки сьогодні та завтра)
     keep_keys = {today_ts, tomorrow_ts}
     cache["site"] = {k: v for k, v in cache["site"].items() if k in keep_keys}
     cache["tg"] = {k: v for k, v in cache["tg"].items() if k in keep_keys}
     save_cache(cache)
 
-    # Вибираємо переможця для кожного дня за updated_at
     final_data: dict[str, dict[str, dict[str, str]]] = {}
     best_updated_ts = 0
     best_updated_str = now_kyiv.strftime("%d.%m.%Y %H:%M")
