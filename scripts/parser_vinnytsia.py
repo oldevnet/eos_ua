@@ -8,6 +8,7 @@ import json
 import os
 import re
 import sys
+import time
 from datetime import datetime, timezone, timedelta
 from bs4 import BeautifulSoup
 import requests
@@ -27,6 +28,12 @@ QUEUE_KEYS = [
 QUEUE_TO_GPV = {k: f"GPV{k}" for k in QUEUE_KEYS}
 KYIV_TZ = timezone(timedelta(hours=2))
 OUTPUT_FILE = "data/Vinnytsiaoblenerho.json"
+
+UA_MONTHS = {
+    "січня": 1, "лютого": 2, "березня": 3, "квітня": 4,
+    "травня": 5, "червня": 6, "липня": 7, "серпня": 8,
+    "вересня": 9, "жовтня": 10, "листопада": 11, "грудня": 12,
+}
 
 PRESET_TIME_ZONE = {
     str(i): [f"{i-1:02d}-{i:02d}", f"{i-1:02d}:00", f"{i:02d}:00"]
@@ -67,6 +74,39 @@ def to_minutes(h, m):
     return h * 60 + m
 
 
+def extract_date_str(text, today_dt):
+    # 1. Формат ДД.ММ.РРРР (22.12.2026)
+    m = re.search(r'(\d{2}\.\d{2}\.\d{4})', text)
+    if m:
+        return m.group(1)
+
+    text_low = text.lower()
+
+    # 2. Формат словами ("22 грудня")
+    m_ua = re.search(
+        r'\b(\d{1,2})\s+(' + '|'.join(UA_MONTHS.keys()) + r')\b',
+        text_low
+    )
+    if m_ua:
+        day = int(m_ua.group(1))
+        month = UA_MONTHS[m_ua.group(2)]
+        year = today_dt.year
+        # Перехід року (наприклад, 31 грудня пост на 1 січня)
+        if month == 1 and today_dt.month == 12:
+            year += 1
+        elif month == 12 and today_dt.month == 1:
+            year -= 1
+        return f"{day:02d}.{month:02d}.{year}"
+
+    # 3. Запасний варіант: "на сьогодні" / "на завтра"
+    if "на завтра" in text_low:
+        return (today_dt + timedelta(days=1)).strftime("%d.%m.%Y")
+    if "на сьогодні" in text_low:
+        return today_dt.strftime("%d.%m.%Y")
+
+    return None
+
+
 def apply_interval(slots, time_range, value="no"):
     """Накладає інтервал (sh, sm, eh, em) зі значенням 'no' або 'yes' на словник слотів 1..24."""
     sh, sm, eh, em = time_range
@@ -93,7 +133,7 @@ def extract_queues(line):
     return [q for q in re.findall(r'\b([1-6]\.[12])\b', head) if q in QUEUE_KEYS]
 
 
-def parse_post_text(text):
+def parse_post_text(text, today_dt):
     """
     Повертає (date_str, list_of_actions) або (None, []) якщо пост не для Вінницяобленерго.
     action: (queues, clear_ranges_list, new_range, value)
@@ -108,10 +148,9 @@ def parse_post_text(text):
     if "вінницяобленерго" not in text_low:
         return None, []
 
-    date_match = re.search(r'(\d{2}\.\d{2}\.\d{4})', text)
-    if not date_match:
+    date_str = extract_date_str(text, today_dt)
+    if not date_str:
         return None, []
-    date_str = date_match.group(1)
 
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     actions = []
@@ -163,11 +202,15 @@ def parse_post_text(text):
 
 
 def fetch_tg_posts(url):
+    sep = "&" if "?" in url else "?"
+    bust_url = f"{url}{sep}_t={int(time.time())}"
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
         "Accept-Language": "uk-UA,uk;q=0.9,en;q=0.8",
+        "Cache-Control": "no-cache",
+        "Pragma": "no-cache",
     }
-    r = requests.get(url, headers=headers, timeout=20)
+    r = requests.get(bust_url, headers=headers, timeout=20)
     r.raise_for_status()
 
     soup = BeautifulSoup(r.text, "html.parser")
@@ -226,7 +269,7 @@ def main():
     for tag, text in posts:
         clean_text = text.replace("\xa0", " ").replace("\u200b", "")
         preview = " | ".join(clean_text.splitlines()[:2])[:80]
-        date_str, actions = parse_post_text(clean_text)
+        date_str, actions = parse_post_text(clean_text, today_dt)
 
         if not date_str:
             continue
