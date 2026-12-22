@@ -24,13 +24,21 @@ jobs:
         with:
           python-version: '3.11'
 
+      - name: 🔤 Install Tesseract OCR
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tesseract-ocr tesseract-ocr-ukr
+
       - name: 📦 Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install requests beautifulsoup4 lxml matplotlib numpy pillow
+          pip install requests beautifulsoup4 lxml matplotlib numpy pillow pytesseract playwright
+          playwright install chromium
+          playwright install-deps chromium
 
       - name: 🔄 Parse Vinnytsia (scripts/parser_vinnytsia.py)
         env:
+          Vinn_Data_Site: ${{ secrets.Vinn_Data_Site }}
           SOURCE_TG_URL: ${{ secrets.SOURCE_TG_URL }}
         run: |
           mkdir -p data
@@ -67,15 +75,12 @@ jobs:
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
 
-          # Додаємо чистий JSON та кеш джерел (data/sources_cache_vinnytsia.json)
           [ -f data/Vinnytsiaoblenerho.json ] && git add data/Vinnytsiaoblenerho.json
           [ -f data/sources_cache_vinnytsia.json ] && git add data/sources_cache_vinnytsia.json
 
-          # Додаємо картинки та папку hash зі станами рендерерів
           mkdir -p images/Vinnytsiaoblenerho
           git add images/Vinnytsiaoblenerho/
 
-          # Коміт тільки при змінах
           if ! git diff --quiet --cached; then
             git commit -m "🔄 Sync(vinnytsia): Data & Images [$(TZ='Europe/Kyiv' date +'%H:%M')]"
 
