@@ -1,8 +1,6 @@
 name: Parse Vinnytsia Schedule
 
 on:
-  schedule:
-    - cron: "*/30 * * * *"
   workflow_dispatch:
 
 concurrency:
@@ -45,7 +43,7 @@ jobs:
           SOURCE_TG_URL: ${{ secrets.SOURCE_TG_URL }}
         run: python scripts/parser_vinnytsia.py
 
-      - name: Commit and push JSON & cache
+      - name: Commit & Push All Changes
         run: |
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
@@ -55,13 +53,19 @@ jobs:
 
           if ! git diff --quiet --cached; then
             git commit -m "chore(vinnytsia): update schedule & sources cache [$(TZ='Europe/Kyiv' date +'%H:%M')]"
+
             for i in {1..5}; do
-              if git pull --rebase origin "${{ github.ref_name }}" && git push origin "HEAD:${{ github.ref_name }}"; then
+              git rebase --abort 2>/dev/null || true
+              if git pull --rebase -X theirs origin "${{ github.ref_name }}" && git push origin "HEAD:${{ github.ref_name }}"; then
+                echo "✅ Pushed to ${{ github.ref_name }} on attempt $i!"
                 exit 0
               fi
+              echo "⚠️ Push conflict (attempt $i/5), retrying..."
               sleep $(( RANDOM % 4 + 2 ))
             done
+
+            echo "❌ Failed to push after 5 attempts"
             exit 1
           else
-            echo "No changes → Skip commit"
+            echo "ℹ️ No changes → Skip commit"
           fi
