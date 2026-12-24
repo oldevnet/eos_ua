@@ -1,22 +1,22 @@
 {
   "source": "https://t.me/s/SvitloKropyvnytskyiMisto",
-  "checkedAt": "2026-12-24T15:09:27.435Z",
+  "checkedAt": "2026-12-24T15:12:36.193Z",
   "posts": {
     "1798063200": {
       "date": "24.12.2026",
       "asOf": null,
-      "postId": "SvitloKropyvnytskyiMisto/2164",
-      "publishedAt": "2026-12-24T13:47:02+00:00",
+      "postId": "SvitloKropyvnytskyiMisto/2165",
+      "publishedAt": "2026-12-24T15:11:27+00:00",
       "intervals": {
         "GPV1.1": [
           "20:00-22:00"
         ],
         "GPV1.2": [],
         "GPV2.1": [
-          "16:00-18:00"
+          "16:00-17:00"
         ],
         "GPV2.2": [
-          "16:00-18:00"
+          "16:00-17:00"
         ],
         "GPV3.1": [
           "20:00-22:00"
@@ -26,12 +26,9 @@
         ],
         "GPV4.1": [],
         "GPV4.2": [
-          "18:00-20:00",
           "22:00-24:00"
         ],
-        "GPV5.1": [
-          "18:00-20:00"
-        ],
+        "GPV5.1": [],
         "GPV5.2": [
           "22:00-24:00"
         ],
