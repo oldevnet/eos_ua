@@ -41,20 +41,20 @@ jobs:
         run: |
           JSON_FILE="data/Mykolaivoblenerho.json"
           OUT_DIR="images/Mykolaivoblenerho"
-          
+
           echo "🎨 Starting image generation..."
           mkdir -p "$OUT_DIR"
-          
+
           if [ -f "scripts/render_png_mykolaiv.py" ]; then
             echo "📊 Rendering per-queue charts..."
             python scripts/render_png_mykolaiv.py --json "$JSON_FILE" --out "$OUT_DIR"
           fi
-          
+
           if [ -f "scripts/render_png_all_today_mykolaiv.py" ]; then
             echo "📊 Rendering TODAY overview..."
             python scripts/render_png_all_today_mykolaiv.py --json "$JSON_FILE" --out "$OUT_DIR"
           fi
-          
+
           if [ -f "scripts/render_png_all_tomorrow_mykolaiv.py" ]; then
             echo "📊 Rendering TOMORROW overview..."
             python scripts/render_png_all_tomorrow_mykolaiv.py --json "$JSON_FILE" --out "$OUT_DIR"
@@ -64,24 +64,28 @@ jobs:
         run: |
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
-          
+
           # Додаємо JSON Миколаївобленерго
           git add data/Mykolaivoblenerho.json || echo "No data changes"
-          
+
           # Додаємо картинки та папку hash зі станами рендерерів
           mkdir -p images/Mykolaivoblenerho
           git add images/Mykolaivoblenerho/
-          
+
           # Коміт тільки при змінах
           if ! git diff --quiet --cached; then
             git commit -m "🔄 Sync(mykolaiv): Data & Images [$(TZ='Europe/Kyiv' date +'%H:%M')]"
-            
-            for i in {1..5}; do
-              git pull --rebase origin main && git push origin HEAD:main && echo "✅ Pushed to main!" && exit 0
-              echo "⚠️ Push conflict, retrying in 2s ($i/5)..."
-              sleep $((RANDOM % 4 + 2))
+
+            for i in 1 2 3 4 5; do
+              if git pull --rebase -X theirs origin "${{ github.ref_name }}" && git push origin "HEAD:${{ github.ref_name }}"; then
+                echo "✅ Pushed successfully on attempt $i!"
+                exit 0
+              fi
+              echo "⚠️ Push conflict on attempt $i, aborting rebase and retrying..."
+              git rebase --abort 2>/dev/null || true
+              sleep $(( i * 2 + RANDOM % 3 ))
             done
-            
+
             echo "❌ Failed to push after 5 attempts"
             exit 1
           else
