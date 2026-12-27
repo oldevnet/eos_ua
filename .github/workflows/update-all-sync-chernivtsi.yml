@@ -75,10 +75,15 @@ jobs:
           if ! git diff --quiet --cached; then
             git commit -m "🔄 Sync(chernivtsi): Data & Images [$(TZ='Europe/Kyiv' date +'%H:%M')]"
             for i in 1 2 3 4 5; do
-              git pull --rebase origin "${{ github.ref_name }}" && git push origin "HEAD:${{ github.ref_name }}" && exit 0
-              echo "Push conflict, retrying ($i/5)..."
-              sleep 3
+              if git pull --rebase -X theirs origin "${{ github.ref_name }}" && git push origin "HEAD:${{ github.ref_name }}"; then
+                echo "✅ Pushed successfully on attempt $i!"
+                exit 0
+              fi
+              echo "⚠️ Push conflict on attempt $i, aborting rebase and retrying..."
+              git rebase --abort 2>/dev/null || true
+              sleep $(( i * 2 + RANDOM % 3 ))
             done
+            echo "❌ Failed to push after 5 attempts"
             exit 1
           else
             echo "ℹ️ No changes → Skip commit"
