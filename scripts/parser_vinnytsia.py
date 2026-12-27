@@ -10,7 +10,6 @@ import io
 import json
 import os
 import re
-import sys
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -152,24 +151,26 @@ def find_bar_bounds(img: Image.Image, y: int) -> tuple[int, int]:
 def extract_site_updated_at(img: Image.Image, today_dt: datetime) -> datetime | None:
     """
     Витягує дату/час оновлення з нижнього лівого кута картинки,
-    наприклад: "Оновлено 23.12 о 00:07".
+    наприклад: "Оновлено 27.12 о 20:05".
     Якщо текст/дата відсутні — повертає None.
     """
     w, h = img.size
-    crop = img.crop((0, int(h * 0.80), int(w * 0.55), h)).convert("L")
+    crop = img.crop((0, int(h * 0.85), int(w * 0.55), h)).convert("L")
     crop = crop.resize((crop.width * 3, crop.height * 3), Image.Resampling.LANCZOS)
 
     avg_luma = sum(crop.getdata()) / max(1, crop.width * crop.height)
     if avg_luma < 128:
         crop = ImageOps.invert(crop)
 
-    crop = ImageEnhance.Contrast(crop).enhance(2.5)
-    crop = crop.point(lambda p: 0 if p < 210 else 255)
+    crop = ImageEnhance.Contrast(crop).enhance(2.0)
+    crop = crop.point(lambda p: 0 if p < 180 else 255)
 
     try:
         text = pytesseract.image_to_string(crop, lang="ukr+eng", config="--psm 6")
     except Exception:
         text = pytesseract.image_to_string(crop, lang="eng", config="--psm 6")
+
+    log(f"    [OCR] '{text.strip()}'")
 
     m = re.search(r'(\d{1,2})[.,](\d{1,2})\D{1,8}(\d{1,2})[:.;](\d{2})', text)
     if not m:
@@ -194,7 +195,8 @@ def extract_site_updated_at(img: Image.Image, today_dt: datetime) -> datetime | 
 def parse_chart_image(img_bytes: bytes, today_dt: datetime) -> tuple[dict[str, str] | None, datetime | None]:
     """
     Повертає (slots_dict, updated_dt).
-    Якщо графіка немає (сіра заглушка) або відсутня дата оновлення — повертає (None, None).
+    Якщо графіка немає (сіра заглушка) — повертає (None, None).
+    Якщо дата не розпізналась, але графік є — повертає (hours, None).
     """
     img = Image.open(io.BytesIO(img_bytes)).convert("RGB")
     w, h = img.size
@@ -204,8 +206,6 @@ def parse_chart_image(img_bytes: bytes, today_dt: datetime) -> tuple[dict[str, s
         return None, None
 
     updated_dt = extract_site_updated_at(img, today_dt)
-    if updated_dt is None:
-        return None, None
 
     x_start, x_end = find_bar_bounds(img, y_sample)
     grid_w = max(1, x_end - x_start)
@@ -218,8 +218,6 @@ def parse_chart_image(img_bytes: bytes, today_dt: datetime) -> tuple[dict[str, s
 
         def sample_zone(cx: int) -> str:
             votes = {"yes": 0, "no": 0}
-            # Рахуємо ТІЛЬКИ жовті та сині/бузкові пікселі:
-            # чорні цифри та вертикальні розділювальні лінії повністю ігноруються
             for dx in (-3, -1, 0, 1, 3):
                 for dy in (-6, -3, 0, 3, 6):
                     px = max(0, min(w - 1, cx + dx))
@@ -291,6 +289,15 @@ async def fetch_site_source(today_dt: datetime, tomorrow_dt: datetime) -> dict[s
             await page.goto(SITE_URL, wait_until="networkidle", timeout=60000)
 
             await page.wait_for_selector("#area", timeout=30000)
+
+            # Примусово задаємо темний фон під прозорою картинкою,
+            # щоб світлий текст дати оновлення став контрастним для OCR
+            await page.add_style_tag(content="""
+                body, #reading, #chart {
+                    background: #1e2948 !important;
+                }
+            """)
+
             prev_src = await page.locator("#chart").get_attribute("src")
             await page.select_option("#area", value=AREA)
             await wait_for_chart_update(page, prev_src)
@@ -303,7 +310,7 @@ async def fetch_site_source(today_dt: datetime, tomorrow_dt: datetime) -> dict[s
 
                 day_data: dict[str, dict[str, str]] = {}
                 day_updated_dt: datetime | None = None
-                missing_date = False
+                missing_chart = False
 
                 for q in QUEUE_KEYS:
                     prev_src = await page.locator("#chart").get_attribute("src")
@@ -313,16 +320,17 @@ async def fetch_site_source(today_dt: datetime, tomorrow_dt: datetime) -> dict[s
                     img_bytes = await page.locator("#chart").screenshot(type="png")
                     slots, upd_dt = parse_chart_image(img_bytes, today_dt)
 
-                    if slots is None or upd_dt is None:
-                        log(f"  [SITE] {day} | GPV{q}: графік або дата оновлення відсутні")
-                        missing_date = True
+                    if slots is None:
+                        log(f"  [SITE] {day} | GPV{q}: графік відсутній")
+                        missing_chart = True
                         break
 
                     day_data[QUEUE_TO_GPV[q]] = slots
-                    if day_updated_dt is None or upd_dt > day_updated_dt:
-                        day_updated_dt = upd_dt
+                    if upd_dt is not None:
+                        if day_updated_dt is None or upd_dt > day_updated_dt:
+                            day_updated_dt = upd_dt
 
-                if not missing_date and day_updated_dt is not None and len(day_data) == len(QUEUE_KEYS):
+                if not missing_chart and day_updated_dt is not None and len(day_data) == len(QUEUE_KEYS):
                     result[ts_key] = {
                         "updated_at": int(day_updated_dt.timestamp()),
                         "updated_str": day_updated_dt.strftime("%d.%m.%Y %H:%M"),
