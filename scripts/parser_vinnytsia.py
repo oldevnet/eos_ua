@@ -151,14 +151,14 @@ def find_bar_bounds(img: Image.Image, y: int) -> tuple[int, int]:
 def extract_site_updated_at(img: Image.Image, today_dt: datetime) -> datetime | None:
     """
     Витягує дату/час оновлення з нижнього лівого кута картинки,
-    наприклад: "Оновлено 27.12 о 20:05".
+    наприклад: "Оновлено 27.12 о 20:05" (або якщо OCR прочитає "о" як "0").
     Якщо текст/дата відсутні — повертає None.
     """
     w, h = img.size
     crop = img.crop((0, int(h * 0.85), int(w * 0.55), h)).convert("L")
     crop = crop.resize((crop.width * 3, crop.height * 3), Image.Resampling.LANCZOS)
 
-    avg_luma = sum(crop.getdata()) / max(1, crop.width * crop.height)
+    avg_luma = sum(crop.get_flattened_data()) / max(1, crop.width * crop.height)
     if avg_luma < 128:
         crop = ImageOps.invert(crop)
 
@@ -172,7 +172,7 @@ def extract_site_updated_at(img: Image.Image, today_dt: datetime) -> datetime | 
 
     log(f"    [OCR] '{text.strip()}'")
 
-    m = re.search(r'(\d{1,2})[.,](\d{1,2})\D{1,8}(\d{1,2})[:.;](\d{2})', text)
+    m = re.search(r'(\d{1,2})[.,](\d{1,2})\s*(?:[оoОO0в])?\s*(\d{1,2})[:.;](\d{2})', text)
     if not m:
         return None
 
