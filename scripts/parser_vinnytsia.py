@@ -195,10 +195,11 @@ def extract_site_updated_at(img: Image.Image, today_dt: datetime) -> datetime | 
 def parse_chart_image(img_bytes: bytes, today_dt: datetime) -> tuple[dict[str, str] | None, datetime | None]:
     """
     Повертає (slots_dict, updated_dt).
-    Якщо графіка немає (сіра заглушка) — повертає (None, None).
-    Якщо дата не розпізналась, але графік є — повертає (hours, None).
+    Накладає темно-синій фон #1e2948 під прозору картинку в Python (в обхід CSP).
     """
-    img = Image.open(io.BytesIO(img_bytes)).convert("RGB")
+    raw_img = Image.open(io.BytesIO(img_bytes)).convert("RGBA")
+    bg = Image.new("RGBA", raw_img.size, (30, 41, 72, 255))  # #1e2948
+    img = Image.alpha_composite(bg, raw_img).convert("RGB")
     w, h = img.size
 
     y_sample = find_chart_row(img)
@@ -290,14 +291,6 @@ async def fetch_site_source(today_dt: datetime, tomorrow_dt: datetime) -> dict[s
 
             await page.wait_for_selector("#area", timeout=30000)
 
-            # Примусово задаємо темний фон під прозорою картинкою,
-            # щоб світлий текст дати оновлення став контрастним для OCR
-            await page.add_style_tag(content="""
-                body, #reading, #chart {
-                    background: #1e2948 !important;
-                }
-            """)
-
             prev_src = await page.locator("#chart").get_attribute("src")
             await page.select_option("#area", value=AREA)
             await wait_for_chart_update(page, prev_src)
@@ -317,7 +310,7 @@ async def fetch_site_source(today_dt: datetime, tomorrow_dt: datetime) -> dict[s
                     await page.select_option("#queue", value=q)
                     await wait_for_chart_update(page, prev_src)
 
-                    img_bytes = await page.locator("#chart").screenshot(type="png")
+                    img_bytes = await page.locator("#chart").screenshot(type="png", omit_background=True)
                     slots, upd_dt = parse_chart_image(img_bytes, today_dt)
 
                     if slots is None:
