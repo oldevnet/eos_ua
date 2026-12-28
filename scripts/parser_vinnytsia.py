@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """
 GPV VOE Вінниця — Dual-Source Parser (Web Chart OCR + Telegram Web)
-Порівнює два джерела за часом оновлення і записує свіжіші дані в
-data/Vinnytsiaoblenerho.json (кеш джерел -> data/sources_cache_vinnytsia.json).
+Бере за основу повний графік із сайту, а якщо в Telegram є свіжіші пости,
+накладає точкові правки з Telegram поверх графіка сайту.
+Результат -> data/Vinnytsiaoblenerho.json (кеш -> data/sources_cache_vinnytsia.json).
 """
 import argparse
 import asyncio
+import copy
 import io
 import json
 import os
@@ -101,16 +103,16 @@ def load_previous_data() -> dict:
 # ДЖЕРЕЛО 1: САЙТ (ГРАФІК + OCR ДАТИ ОНОВЛЕННЯ)
 # ==============================================================================
 
-def is_background(r: int, g: int, b: int) -> bool:
-    return r < 55 and g < 60 and 50 <= b <= 115
-
-
 def is_yellow(r: int, g: int, b: int) -> bool:
-    return r > b + 20 and g > b + 20
+    return r > 200 and g > 170 and b < 160
 
 
 def is_outage_blue(r: int, g: int, b: int) -> bool:
-    return b > r + 15 and b > g + 10 and (r > 70 or g > 70 or b > 125)
+    return b > r + 20 and b > g + 15 and b > 140
+
+
+def is_bar_pixel(r: int, g: int, b: int) -> bool:
+    return is_yellow(r, g, b) or is_outage_blue(r, g, b)
 
 
 def has_schedule_bar(img: Image.Image, y: int) -> bool:
@@ -120,7 +122,7 @@ def has_schedule_bar(img: Image.Image, y: int) -> bool:
     for x in range(int(w * 0.05), int(w * 0.95), 2):
         r, g, b = img.getpixel((x, y))
         total += 1
-        if is_yellow(r, g, b) or is_outage_blue(r, g, b):
+        if is_bar_pixel(r, g, b):
             hits += 1
     return total > 0 and (hits / total) > 0.30
 
@@ -129,22 +131,22 @@ def find_chart_row(img: Image.Image) -> int:
     w, h = img.size
     best_y = int(h * 0.35)
     best_score = -1
-    for y in range(int(h * 0.15), int(h * 0.85)):
-        non_bg = 0
+    for y in range(int(h * 0.15), int(h * 0.70)):
+        hits = 0
         for x in range(int(w * 0.05), int(w * 0.95), 4):
-            if not is_background(*img.getpixel((x, y))):
-                non_bg += 1
-        if non_bg > best_score:
-            best_score = non_bg
+            if is_bar_pixel(*img.getpixel((x, y))):
+                hits += 1
+        if hits > best_score:
+            best_score = hits
             best_y = y
     return best_y
 
 
 def find_bar_bounds(img: Image.Image, y: int) -> tuple[int, int]:
     w, _ = img.size
-    xs = [x for x in range(w) if not is_background(*img.getpixel((x, y)))]
+    xs = [x for x in range(w) if is_bar_pixel(*img.getpixel((x, y)))]
     if not xs:
-        return int(w * 0.02), int(w * 0.98)
+        return 0, w - 1
     return xs[0], xs[-1]
 
 
@@ -155,22 +157,20 @@ def extract_site_updated_at(img: Image.Image, today_dt: datetime) -> datetime | 
     Якщо текст/дата відсутні — повертає None.
     """
     w, h = img.size
-    crop = img.crop((0, int(h * 0.85), int(w * 0.55), h)).convert("L")
+    crop = img.crop((0, int(h * 0.80), int(w * 0.55), h)).convert("L")
     crop = crop.resize((crop.width * 3, crop.height * 3), Image.Resampling.LANCZOS)
 
     avg_luma = sum(crop.get_flattened_data()) / max(1, crop.width * crop.height)
     if avg_luma < 128:
         crop = ImageOps.invert(crop)
 
-    crop = ImageEnhance.Contrast(crop).enhance(2.0)
-    crop = crop.point(lambda p: 0 if p < 180 else 255)
+    crop = ImageEnhance.Contrast(crop).enhance(2.5)
+    crop = crop.point(lambda p: 0 if p < 210 else 255)
 
     try:
         text = pytesseract.image_to_string(crop, lang="ukr+eng", config="--psm 6")
     except Exception:
         text = pytesseract.image_to_string(crop, lang="eng", config="--psm 6")
-
-    log(f"    [OCR] '{text.strip()}'")
 
     m = re.search(r'(\d{1,2})[.,](\d{1,2})\s*(?:[оoОO0в])?\s*(\d{1,2})[:.;](\d{2})', text)
     if not m:
@@ -195,11 +195,9 @@ def extract_site_updated_at(img: Image.Image, today_dt: datetime) -> datetime | 
 def parse_chart_image(img_bytes: bytes, today_dt: datetime) -> tuple[dict[str, str] | None, datetime | None]:
     """
     Повертає (slots_dict, updated_dt).
-    Накладає темно-синій фон #1e2948 під прозору картинку в Python (в обхід CSP).
+    Якщо графіка немає (сіра заглушка) або відсутня дата оновлення — повертає (None, None).
     """
-    raw_img = Image.open(io.BytesIO(img_bytes)).convert("RGBA")
-    bg = Image.new("RGBA", raw_img.size, (30, 41, 72, 255))  # #1e2948
-    img = Image.alpha_composite(bg, raw_img).convert("RGB")
+    img = Image.open(io.BytesIO(img_bytes)).convert("RGB")
     w, h = img.size
 
     y_sample = find_chart_row(img)
@@ -207,6 +205,8 @@ def parse_chart_image(img_bytes: bytes, today_dt: datetime) -> tuple[dict[str, s
         return None, None
 
     updated_dt = extract_site_updated_at(img, today_dt)
+    if updated_dt is None:
+        return None, None
 
     x_start, x_end = find_bar_bounds(img, y_sample)
     grid_w = max(1, x_end - x_start)
@@ -290,7 +290,6 @@ async def fetch_site_source(today_dt: datetime, tomorrow_dt: datetime) -> dict[s
             await page.goto(SITE_URL, wait_until="networkidle", timeout=60000)
 
             await page.wait_for_selector("#area", timeout=30000)
-
             prev_src = await page.locator("#chart").get_attribute("src")
             await page.select_option("#area", value=AREA)
             await wait_for_chart_update(page, prev_src)
@@ -303,27 +302,28 @@ async def fetch_site_source(today_dt: datetime, tomorrow_dt: datetime) -> dict[s
 
                 day_data: dict[str, dict[str, str]] = {}
                 day_updated_dt: datetime | None = None
-                missing_chart = False
+                missing_date = False
 
                 for q in QUEUE_KEYS:
                     prev_src = await page.locator("#chart").get_attribute("src")
                     await page.select_option("#queue", value=q)
                     await wait_for_chart_update(page, prev_src)
 
-                    img_bytes = await page.locator("#chart").screenshot(type="png", omit_background=True)
+                    img_bytes = await page.locator("#chart").screenshot(type="png")
                     slots, upd_dt = parse_chart_image(img_bytes, today_dt)
+                    no_hours = [k for k, v in slots.items() if v != "yes"] if slots else []
+                    log(f"  [SITE] {day} | GPV{q}: upd={upd_dt} | outages={no_hours}")
 
-                    if slots is None:
-                        log(f"  [SITE] {day} | GPV{q}: графік відсутній")
-                        missing_chart = True
+                    if slots is None or upd_dt is None:
+                        log(f"  [SITE] {day} | GPV{q}: графік або дата оновлення відсутні")
+                        missing_date = True
                         break
 
                     day_data[QUEUE_TO_GPV[q]] = slots
-                    if upd_dt is not None:
-                        if day_updated_dt is None or upd_dt > day_updated_dt:
-                            day_updated_dt = upd_dt
+                    if day_updated_dt is None or upd_dt > day_updated_dt:
+                        day_updated_dt = upd_dt
 
-                if not missing_chart and day_updated_dt is not None and len(day_data) == len(QUEUE_KEYS):
+                if not missing_date and day_updated_dt is not None and len(day_data) == len(QUEUE_KEYS):
                     result[ts_key] = {
                         "updated_at": int(day_updated_dt.timestamp()),
                         "updated_str": day_updated_dt.strftime("%d.%m.%Y %H:%M"),
@@ -341,7 +341,7 @@ async def fetch_site_source(today_dt: datetime, tomorrow_dt: datetime) -> dict[s
 
 
 # ==============================================================================
-# ДЖЕРЕЛО 2: TELEGRAM WEB
+# ДЖЕРЕЛО 2: TELEGRAM WEB (ТОЧКОВІ ПРАВКИ ПОВЕРХ БАЗОВОГО ГРАФІКА)
 # ==============================================================================
 
 def parse_time_range(text: str):
@@ -524,7 +524,11 @@ def fetch_tg_posts(url: str) -> list[tuple[str, str, datetime | None]]:
     return posts
 
 
-def fetch_tg_source(today_dt: datetime, tomorrow_dt: datetime) -> dict[str, dict]:
+def fetch_tg_source(today_dt: datetime, tomorrow_dt: datetime, base_by_ts: dict[str, dict]) -> dict[str, dict]:
+    """
+    Парсить пости Telegram. Якщо для дати є базовий графік із SITE (у base_by_ts),
+    накладає правки з Telegram поверх нього (лише ті пости, які не старіші за SITE).
+    """
     if not TG_URL:
         log("⚠️ [TG] SOURCE_TG_URL не задано — пропускаю Telegram")
         return {}
@@ -537,10 +541,13 @@ def fetch_tg_source(today_dt: datetime, tomorrow_dt: datetime) -> dict[str, dict
         tomorrow_str: str(int(tomorrow_dt.timestamp())),
     }
 
-    by_date = {
-        today_str: {QUEUE_TO_GPV[q]: empty_day() for q in QUEUE_KEYS},
-        tomorrow_str: {QUEUE_TO_GPV[q]: empty_day() for q in QUEUE_KEYS},
-    }
+    by_date = {}
+    for d_str, ts_key in date_to_ts.items():
+        if ts_key in base_by_ts and base_by_ts[ts_key].get("data"):
+            by_date[d_str] = copy.deepcopy(base_by_ts[ts_key]["data"])
+        else:
+            by_date[d_str] = {QUEUE_TO_GPV[q]: empty_day() for q in QUEUE_KEYS}
+
     latest_dt: dict[str, datetime | None] = {today_str: None, tomorrow_str: None}
     applied: dict[str, int] = {today_str: 0, tomorrow_str: 0}
 
@@ -555,6 +562,14 @@ def fetch_tg_source(today_dt: datetime, tomorrow_dt: datetime) -> dict[str, dict
             if not date_str or not actions or date_str not in by_date:
                 continue
 
+            ts_key = date_to_ts[date_str]
+            upd_dt = extract_tg_updated_dt(clean_text, post_dt, date_str)
+            site_ts = base_by_ts.get(ts_key, {}).get("updated_at", 0)
+
+            # Якщо маємо базовий графік із сайту і пост у TG старіший — не накладаємо його
+            if site_ts and upd_dt is not None and int(upd_dt.timestamp()) < site_ts:
+                continue
+
             for queues, clear_ranges, new_range, val in actions:
                 for q in queues:
                     gpv_key = QUEUE_TO_GPV[q]
@@ -563,7 +578,6 @@ def fetch_tg_source(today_dt: datetime, tomorrow_dt: datetime) -> dict[str, dict
                     apply_interval(by_date[date_str][gpv_key], new_range, val)
 
             applied[date_str] += 1
-            upd_dt = extract_tg_updated_dt(clean_text, post_dt, date_str)
             if upd_dt is not None:
                 if latest_dt[date_str] is None or upd_dt > latest_dt[date_str]:
                     latest_dt[date_str] = upd_dt
@@ -601,13 +615,13 @@ async def main() -> None:
     prev_out = load_previous_data()
 
     site_fresh = await fetch_site_source(today_dt, tomorrow_dt)
-    tg_fresh = fetch_tg_source(today_dt, tomorrow_dt)
-
     for ts_key, entry in site_fresh.items():
         old = cache["site"].get(ts_key)
         if not old or entry["updated_at"] >= old.get("updated_at", 0):
             cache["site"][ts_key] = entry
 
+    # Накладаємо свіжі правки Telegram поверх базового графіка SITE
+    tg_fresh = fetch_tg_source(today_dt, tomorrow_dt, cache["site"])
     for ts_key, entry in tg_fresh.items():
         old = cache["tg"].get(ts_key)
         if not old or entry["updated_at"] >= old.get("updated_at", 0):
@@ -630,10 +644,10 @@ async def main() -> None:
         winner = None
 
         if cand_site and cand_tg:
-            if cand_site["updated_at"] >= cand_tg["updated_at"]:
-                winner_name, winner = "SITE", cand_site
+            if cand_tg["updated_at"] > cand_site["updated_at"]:
+                winner_name, winner = "SITE+TG", cand_tg
             else:
-                winner_name, winner = "TG", cand_tg
+                winner_name, winner = "SITE", cand_site
         elif cand_site:
             winner_name, winner = "SITE", cand_site
         elif cand_tg:
