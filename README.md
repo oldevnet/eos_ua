@@ -38,9 +38,11 @@
 
 Дані цього репозиторію вже інтегровані та використовуються в таких сервісах і проєктах:
 
-* **[СвітлоБот](https://svitlobot.in.ua/)** — моніторинг наявності електроенергії та сповіщення.
-* **[@DtekSchedulePowerOutSenderBot](https://t.me/DtekSchedulePowerOutSenderBot)** — Telegram-бот для сповіщень про графіки відключень.
-* **[ha-svitlo-yeah](https://github.com/ALERTua/ha-svitlo-yeah)** — інтеграція графіків відключень для Home Assistant.
+- **[СвітлоБот](https://svitlobot.in.ua/)** — моніторинг наявності електроенергії та сповіщення.
+- **[@DtekSchedulePowerOutSenderBot](https://t.me/DtekSchedulePowerOutSenderBot)** — Telegram-бот для сповіщень про графіки відключень.
+- **[ha-svitlo-yeah](https://github.com/ALERTua/ha-svitlo-yeah)** — інтеграція графіків відключень для Home Assistant.
+- **[vmykaiko.com.ua](https://vmykaiko.com.ua/)** — сервіс відстеження та інформування про графіки відключень.
+- **[miyinvertor.com.ua](https://miyinvertor.com.ua/)** — сервіс для моніторингу та роботи з даними про відключення електроенергії.
 
 > 💡 **Відкритість даних:** Репозиторій відкритий для вільного використання сторонніми розробниками, ботами та сервісами моніторингу. Якщо ви інтегрували `eos_ua` у свій проєкт — повідомте в чаті підтримки або створіть Issue / Pull Request, щоб додати його до цього списку.
 
