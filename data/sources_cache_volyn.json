@@ -9,7 +9,7 @@
         "13": "yes",
         "14": "yes",
         "15": "yes",
-        "16": "second",
+        "16": "yes",
         "17": "no",
         "18": "no",
         "19": "no",
@@ -37,7 +37,7 @@
         "13": "yes",
         "14": "yes",
         "15": "yes",
-        "16": "second",
+        "16": "yes",
         "17": "no",
         "18": "no",
         "19": "no",
@@ -65,7 +65,7 @@
         "13": "yes",
         "14": "yes",
         "15": "yes",
-        "16": "second",
+        "16": "yes",
         "17": "no",
         "18": "no",
         "19": "no",
@@ -93,7 +93,7 @@
         "13": "yes",
         "14": "yes",
         "15": "yes",
-        "16": "second",
+        "16": "yes",
         "17": "no",
         "18": "no",
         "19": "no",
@@ -336,8 +336,8 @@
         "9": "yes"
       }
     },
-    "_image_url": "https://api-voe-poweron.inneti.net/media/2026/12/6b33996464b65_GPV.png",
-    "_update_str": "29.12.2026 13:28"
+    "_image_url": "https://api-voe-poweron.inneti.net/media/2026/12/6b33b0779e2c2_GPV.png",
+    "_update_str": "29.12.2026 15:07"
   },
   "1798581600": {
     "GPV1.1": {},
