@@ -168,7 +168,7 @@ def main():
         active_schedules = fetch_json(session, "/v2/schedule/active")
 
     parsed_days: dict[str, dict] = {}
-    for sched in active_schedules:
+    for sched in (active_schedules or []):
         from_iso = sched.get("from")
         if not from_iso:
             continue
@@ -184,7 +184,11 @@ def main():
         print(f"[INFO] Спарсено графік на {date_label} (ts={day_unix}), записів відключень: {len(series)}")
 
     if not parsed_days:
-        raise RuntimeError("У /api/v2/schedule/active не знайдено актуальних графіків")
+        print(
+            "[WARN] У /api/v2/schedule/active немає актуальних графіків. "
+            "Записуємо 'yes' (Світло є) на поточну добу для всіх черг."
+        )
+        parsed_days[str(today_unix)] = build_day_schedule([], queue_map, ts_map)
 
     sorted_days = {ts: parsed_days[ts] for ts in sorted(parsed_days.keys(), key=int)}
 
