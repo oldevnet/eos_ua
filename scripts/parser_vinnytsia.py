@@ -414,7 +414,8 @@ def apply_interval(slots: dict[str, str], time_range, value: str = "no") -> None
         if 1 <= slot <= 24:
             slots[str(slot)] = value
 
-    if value != "yes":
+    # Не перетираємо 'yes' та 'maybe' на 'first'/'second'
+    if value == "no":
         if sm != 0 and 1 <= start_slot <= 24:
             slots[str(start_slot)] = "second" if sm >= 30 else "first"
         if em != 0:
@@ -455,6 +456,11 @@ def parse_post_text(text: str, today_dt: datetime):
         body = ln.split("·", 1)[1].strip() if "·" in ln else ln
         body_low = body.lower()
 
+        # 1. Випадок: "за графіком відключень не заплановано" (без часу -> весь день "yes")
+        if "не заплановано" in body_low and not parse_time_range(body_low):
+            actions.append((queues, [], (0, 0, 23, 59), "yes"))
+            continue
+
         main_part = body_low.split("(")[0]
         new_range = parse_time_range(main_part)
         if not new_range:
@@ -480,7 +486,14 @@ def parse_post_text(text: str, today_dt: datetime):
                 if to_minutes(neh, nem) < to_minutes(oeh, oem):
                     clear_ranges.append((neh, nem, oeh, oem))
 
-        val = "yes" if "скасувал" in body_low else "no"
+        # 2. Визначення статусу: скасування -> yes, можливе -> maybe, інакше -> no
+        if "скасувал" in body_low:
+            val = "yes"
+        elif "можливе відключення" in body_low or "можливі відключення" in body_low:
+            val = "maybe"
+        else:
+            val = "no"
+
         actions.append((queues, clear_ranges, new_range, val))
 
     return date_str, actions
@@ -568,6 +581,10 @@ def fetch_tg_source(today_dt: datetime, tomorrow_dt: datetime, base_by_ts: dict[
 
             # Якщо маємо базовий графік із сайту і пост у TG старіший — не накладаємо його
             if site_ts and upd_dt is not None and int(upd_dt.timestamp()) < site_ts:
+                log(
+                    f"  [TG] Пропущено {tag} ({date_str}): "
+                    f"tg={upd_dt.strftime('%H:%M')} < site={datetime.fromtimestamp(site_ts, TZ_KYIV).strftime('%H:%M')}"
+                )
                 continue
 
             for queues, clear_ranges, new_range, val in actions:
