@@ -4,6 +4,7 @@ Schedule PNG Renderer - мобільна сітка 6x4 (1 або 2 дні по�
 Рахує зміни відносно ОСТАННЬОГО опублікованого графіка на цю дату:
 - Червона рамка: додалося відключення ("Більше відключень")
 - Зелена рамка: скасовано/зменшено відключення ("Менше відключень")
+- Статус 'maybe' відображається так само, як підтверджене відключення ('no')
 """
 
 import json
@@ -22,7 +23,7 @@ except ImportError:
     print("ERROR: pip install matplotlib")
     sys.exit(1)
 
-TEMPLATE_VERSION = "v16-mobile-cards-last-diff"
+TEMPLATE_VERSION = "v17-mobile-cards-maybe-as-no"
 
 # Палітра кольорів
 BG_COLOR = '#FAF9F6'          # Теплий світлий фон полотна
@@ -108,7 +109,7 @@ def save_last_state(state_path, state_data):
 
 
 def outage_minutes(state):
-    if state == 'no':
+    if state in ('no', 'maybe'):
         return 60
     if state in ('first', 'second'):
         return 30
@@ -139,8 +140,6 @@ def compute_slot_diffs(current_slots, previous_slots):
             diffs[key] = 'more'
         elif cur_min < prev_min:
             diffs[key] = 'less'
-        else:
-            diffs[key] = 'more'
 
     return diffs
 
@@ -199,7 +198,7 @@ def draw_day_card(ax, cx, cy, card_w, day_title, slots_dict, diffs_dict):
         base.set_clip_path(card_clip)
 
         # Заливка відключення
-        if state == 'no':
+        if state in ('no', 'maybe'):
             fill = Rectangle((sx, sy), cell_w, cell_h, facecolor=CELL_OUTAGE, edgecolor='none', zorder=2)
             ax.add_patch(fill)
             fill.set_clip_path(card_clip)
@@ -219,7 +218,7 @@ def draw_day_card(ax, cx, cy, card_w, day_title, slots_dict, diffs_dict):
             mid_line.set_clip_path(card_clip)
 
         # Текст інтервалу всередині клітинки
-        is_outage = state in ('no', 'first', 'second')
+        is_outage = state in ('no', 'maybe', 'first', 'second')
         txt_color = TEXT_DARK if is_outage else TEXT_MUTED
         txt_weight = 'bold' if is_outage else 'medium'
 
@@ -328,7 +327,7 @@ def render_schedule(json_path, gpv_key=None, out_path=None):
         has_tomorrow = (
             isinstance(raw_tomorrow, dict)
             and len(raw_tomorrow) > 0
-            and any(v in ('no', 'first', 'second') for v in raw_tomorrow.values())
+            and any(v in ('no', 'maybe', 'first', 'second') for v in raw_tomorrow.values())
         )
         tomorrow_slots = raw_tomorrow if has_tomorrow else {}
 
