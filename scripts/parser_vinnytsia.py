@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
-GPV VOE Вінниця — Dual-Source Parser (Web Chart OCR + Telegram Web)
-Бере за основу повний графік із сайту, а якщо в Telegram є свіжіші пости,
-накладає точкові правки з Telegram поверх графіка сайту.
+GPV VOE Вінниця — TG-First Dual-Source Parser (Telegram Web -> Web Chart OCR fallback)
+Основне джерело — Telegram Web (парситься з чистого аркуша без підмішування сайту).
+Якщо в Telegram немає актуальних даних на потрібну дату (або сталася помилка),
+використовується fallback на сайт (Web Chart OCR).
 Результат -> data/Vinnytsiaoblenerho.json (кеш -> data/sources_cache_vinnytsia.json).
 """
 import argparse
 import asyncio
-import copy
 import io
 import json
 import os
@@ -100,7 +100,262 @@ def load_previous_data() -> dict:
 
 
 # ==============================================================================
-# ДЖЕРЕЛО 1: САЙТ (ГРАФІК + OCR ДАТИ ОНОВЛЕННЯ)
+# ДЖЕРЕЛО 1 (ОСНОВНЕ): TELEGRAM WEB
+# ==============================================================================
+
+def parse_time_range(text: str):
+    m = re.search(r'(\d{1,2}):(\d{2})\s*[––\-–]\s*(\d{1,2}):(\d{2})', text)
+    if not m:
+        return None
+    return tuple(map(int, m.groups()))
+
+
+def parse_single_time(text: str):
+    m = re.search(r'(\d{1,2}):(\d{2})', text)
+    if not m:
+        return None
+    return int(m.group(1)), int(m.group(2))
+
+
+def to_minutes(h: int, m: int) -> int:
+    return h * 60 + m
+
+
+def extract_date_str(text: str, today_dt: datetime) -> str | None:
+    m = re.search(r'(\d{2}\.\d{2}\.\d{4})', text)
+    if m:
+        return m.group(1)
+
+    text_low = text.lower()
+    m_ua = re.search(r'\b(\d{1,2})\s+(' + '|'.join(UA_MONTHS.keys()) + r')\b', text_low)
+    if m_ua:
+        day = int(m_ua.group(1))
+        month = UA_MONTHS[m_ua.group(2)]
+        year = today_dt.year
+        if month == 1 and today_dt.month == 12:
+            year += 1
+        elif month == 12 and today_dt.month == 1:
+            year -= 1
+        return f"{day:02d}.{month:02d}.{year}"
+
+    if "на завтра" in text_low:
+        return (today_dt + timedelta(days=1)).strftime("%d.%m.%Y")
+    if "на сьогодні" in text_low:
+        return today_dt.strftime("%d.%m.%Y")
+
+    return None
+
+
+def extract_tg_updated_dt(text: str, fallback_dt: datetime | None, target_date_str: str) -> datetime | None:
+    m = re.search(r'станом\s+на\s+(\d{1,2}):(\d{2})', text.lower())
+    if not m:
+        return fallback_dt
+
+    hour, minute = int(m.group(1)), int(m.group(2))
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        return fallback_dt
+
+    base_date = fallback_dt.date() if fallback_dt is not None else datetime.strptime(target_date_str, "%d.%m.%Y").date()
+    return datetime(base_date.year, base_date.month, base_date.day, hour, minute, tzinfo=TZ_KYIV)
+
+
+def apply_interval(slots: dict[str, str], time_range, value: str = "no") -> None:
+    sh, sm, eh, em = time_range
+    start_slot = 1 if sh == 0 else sh + 1
+    end_h = eh + 1 if em >= 30 else eh
+    end_slot = 1 if end_h == 0 else end_h + 1
+
+    for slot in range(start_slot, end_slot):
+        if 1 <= slot <= 24:
+            slots[str(slot)] = value
+
+    if value == "no":
+        if sm != 0 and 1 <= start_slot <= 24:
+            slots[str(start_slot)] = "second" if sm >= 30 else "first"
+        if em != 0:
+            last_slot = 1 if (end_h - 1) == 0 else end_h
+            if 1 <= last_slot <= 24 and not (eh == 23 and em == 59):
+                slots[str(last_slot)] = "first" if em <= 30 else "second"
+
+
+def extract_queues(line: str) -> list[str]:
+    head = line.split("·")[0]
+    return [q for q in re.findall(r'\b([1-6]\.[12])\b', head) if q in QUEUE_KEYS]
+
+
+def parse_post_text(text: str, today_dt: datetime):
+    text = text.replace("\xa0", " ").replace("\u200b", "")
+    text_low = text.lower()
+
+    if "вінницька область" not in text_low:
+        return None, []
+    if "укрзалізниця" in text_low:
+        return None, []
+    if "вінницяобленерго" not in text_low:
+        return None, []
+
+    date_str = extract_date_str(text, today_dt)
+    if not date_str:
+        return None, []
+
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    actions = []
+    for ln in lines:
+        if not ln.lower().startswith(("черга", "черги")):
+            continue
+        queues = extract_queues(ln)
+        if not queues:
+            continue
+
+        body = ln.split("·", 1)[1].strip() if "·" in ln else ln
+        body_low = body.lower()
+
+        if "не заплановано" in body_low and not parse_time_range(body_low):
+            actions.append((queues, [], (0, 0, 23, 59), "yes"))
+            continue
+
+        main_part = body_low.split("(")[0]
+        new_range = parse_time_range(main_part)
+        if not new_range:
+            continue
+
+        clear_ranges = []
+        m_old_full = re.search(r'раніше\s+(\d{1,2}:\d{2}\s*[––\-–]\s*\d{1,2}:\d{2})', body_low)
+        if m_old_full:
+            r_old = parse_time_range(m_old_full.group(1))
+            if r_old:
+                clear_ranges.append(r_old)
+        else:
+            m_old_from = re.search(r'раніше\s+з\s+(\d{1,2}:\d{2})', body_low)
+            m_old_to = re.search(r'раніше\s+до\s+(\d{1,2}:\d{2})', body_low)
+            nsh, nsm, neh, nem = new_range
+
+            if m_old_from and "скоротил" in body_low:
+                osh, osm = parse_single_time(m_old_from.group(1))
+                if to_minutes(osh, osm) < to_minutes(nsh, nsm):
+                    clear_ranges.append((osh, osm, nsh, nsm))
+            elif m_old_to and "скоротил" in body_low:
+                oeh, oem = parse_single_time(m_old_to.group(1))
+                if to_minutes(neh, nem) < to_minutes(oeh, oem):
+                    clear_ranges.append((neh, nem, oeh, oem))
+
+        if "скасувал" in body_low:
+            val = "yes"
+        elif "можливе відключення" in body_low or "можливі відключення" in body_low:
+            val = "maybe"
+        else:
+            val = "no"
+
+        actions.append((queues, clear_ranges, new_range, val))
+
+    return date_str, actions
+
+
+def fetch_tg_posts(url: str) -> list[tuple[str, str, datetime | None]]:
+    sep = "&" if "?" in url else "?"
+    bust_url = f"{url}{sep}_t={int(time.time())}"
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Accept-Language": "uk-UA,uk;q=0.9,en;q=0.8",
+        "Cache-Control": "no-cache",
+        "Pragma": "no-cache",
+    }
+    r = requests.get(bust_url, headers=headers, timeout=20)
+    r.raise_for_status()
+
+    soup = BeautifulSoup(r.text, "html.parser")
+    posts = []
+    for idx, wrap in enumerate(soup.select(".tgme_widget_message_wrap"), start=1):
+        text_el = wrap.select_one(".tgme_widget_message_text")
+        if not text_el:
+            continue
+
+        post_dt = None
+        time_el = wrap.select_one("time[datetime]")
+        if time_el and time_el.get("datetime"):
+            try:
+                post_dt = datetime.fromisoformat(time_el["datetime"].replace("Z", "+00:00")).astimezone(TZ_KYIV)
+            except Exception:
+                post_dt = None
+
+        for br in text_el.find_all("br"):
+            br.replace_with("\n")
+
+        raw = text_el.get_text(" ")
+        lines = [re.sub(r'[ \t]+', ' ', ln).strip() for ln in raw.splitlines()]
+        text = "\n".join(ln for ln in lines if ln)
+        posts.append((f"#{idx}", text, post_dt))
+
+    return posts
+
+
+def fetch_tg_source(today_dt: datetime, tomorrow_dt: datetime) -> dict[str, dict]:
+    """
+    Парсить пости Telegram з чистого аркуша (empty_day для кожної черги).
+    Усі релевантні пости за дату застосовуються послідовно (від старішого до новішого).
+    """
+    if not TG_URL:
+        log("⚠️ [TG] SOURCE_TG_URL не задано — пропускаю Telegram")
+        return {}
+
+    result: dict[str, dict] = {}
+    today_str = today_dt.strftime("%d.%m.%Y")
+    tomorrow_str = tomorrow_dt.strftime("%d.%m.%Y")
+    date_to_ts = {
+        today_str: str(int(today_dt.timestamp())),
+        tomorrow_str: str(int(tomorrow_dt.timestamp())),
+    }
+
+    by_date = {
+        today_str: {QUEUE_TO_GPV[q]: empty_day() for q in QUEUE_KEYS},
+        tomorrow_str: {QUEUE_TO_GPV[q]: empty_day() for q in QUEUE_KEYS},
+    }
+    latest_dt: dict[str, datetime | None] = {today_str: None, tomorrow_str: None}
+    applied: dict[str, int] = {today_str: 0, tomorrow_str: 0}
+
+    log("📥 [TG] Отримую записи...")
+    try:
+        posts = fetch_tg_posts(TG_URL)
+        log(f"  [TG] Завантажено записів: {len(posts)}")
+
+        for tag, text, post_dt in posts:
+            clean_text = text.replace("\xa0", " ").replace("\u200b", "")
+            date_str, actions = parse_post_text(clean_text, today_dt)
+            if not date_str or not actions or date_str not in by_date:
+                continue
+
+            upd_dt = extract_tg_updated_dt(clean_text, post_dt, date_str)
+            for queues, clear_ranges, new_range, val in actions:
+                for q in queues:
+                    gpv_key = QUEUE_TO_GPV[q]
+                    for cr in clear_ranges:
+                        apply_interval(by_date[date_str][gpv_key], cr, "yes")
+                    apply_interval(by_date[date_str][gpv_key], new_range, val)
+
+            applied[date_str] += 1
+            if upd_dt is not None:
+                if latest_dt[date_str] is None or upd_dt > latest_dt[date_str]:
+                    latest_dt[date_str] = upd_dt
+
+        for d_str, ts_key in date_to_ts.items():
+            if applied[d_str] > 0 and latest_dt[d_str] is not None:
+                dt_obj = latest_dt[d_str]
+                result[ts_key] = {
+                    "updated_at": int(dt_obj.timestamp()),
+                    "updated_str": dt_obj.strftime("%d.%m.%Y %H:%M"),
+                    "data": by_date[d_str],
+                }
+                log(f"  ✅ [TG] {d_str} ({ts_key}): {applied[d_str]} постів, оновлено {dt_obj.strftime('%d.%m.%Y %H:%M')}")
+            else:
+                log(f"  ℹ️ [TG] {d_str} ({ts_key}): актуальних постів немає")
+    except Exception as e:
+        log(f"❌ [TG] Помилка парсингу Telegram: {e}")
+
+    return result
+
+
+# ==============================================================================
+# ДЖЕРЕЛО 2 (FALLBACK): САЙТ (ГРАФІК + OCR ДАТИ ОНОВЛЕННЯ)
 # ==============================================================================
 
 def is_yellow(r: int, g: int, b: int) -> bool:
@@ -151,11 +406,6 @@ def find_bar_bounds(img: Image.Image, y: int) -> tuple[int, int]:
 
 
 def extract_site_updated_at(img: Image.Image, today_dt: datetime) -> datetime | None:
-    """
-    Витягує дату/час оновлення з нижнього лівого кута картинки,
-    наприклад: "Оновлено 27.12 о 20:05" (або якщо OCR прочитає "о" як "0").
-    Якщо текст/дата відсутні — повертає None.
-    """
     w, h = img.size
     crop = img.crop((0, int(h * 0.80), int(w * 0.55), h)).convert("L")
     crop = crop.resize((crop.width * 3, crop.height * 3), Image.Resampling.LANCZOS)
@@ -193,10 +443,6 @@ def extract_site_updated_at(img: Image.Image, today_dt: datetime) -> datetime | 
 
 
 def parse_chart_image(img_bytes: bytes, today_dt: datetime) -> tuple[dict[str, str] | None, datetime | None]:
-    """
-    Повертає (slots_dict, updated_dt).
-    Якщо графіка немає (сіра заглушка) або відсутня дата оновлення — повертає (None, None).
-    """
     img = Image.open(io.BytesIO(img_bytes)).convert("RGB")
     w, h = img.size
 
@@ -263,16 +509,20 @@ async def wait_for_chart_update(page, prev_src: str | None, timeout_ms: int = 10
         await page.wait_for_timeout(1500)
 
 
-async def fetch_site_source(today_dt: datetime, tomorrow_dt: datetime) -> dict[str, dict]:
+async def fetch_site_source(today_dt: datetime, tomorrow_dt: datetime, days_to_fetch: list[str] | None = None) -> dict[str, dict]:
     if not SITE_URL:
-        log("⚠️ [SITE] Vinn_Data_Site не задано — пропускаю джерело сайту")
+        log("⚠️ [SITE] Vinn_Data_Site не задано — пропускаю fallback сайту")
+        return {}
+
+    target_days = days_to_fetch if days_to_fetch is not None else DAYS
+    if not target_days:
         return {}
 
     result: dict[str, dict] = {}
     today_ts = str(int(today_dt.timestamp()))
     tomorrow_ts = str(int(tomorrow_dt.timestamp()))
 
-    log("🌐 [SITE] Відкриваю джерело графіків...")
+    log(f"🌐 [SITE] Fallback: відкриваю джерело графіків для днів: {target_days}...")
     try:
         async with async_playwright() as p:
             browser = await p.chromium.launch(headless=True)
@@ -295,6 +545,9 @@ async def fetch_site_source(today_dt: datetime, tomorrow_dt: datetime) -> dict[s
             await wait_for_chart_update(page, prev_src)
 
             for offset, day in enumerate(DAYS):
+                if day not in target_days:
+                    continue
+
                 ts_key = today_ts if offset == 0 else tomorrow_ts
                 prev_src = await page.locator("#chart").get_attribute("src")
                 await page.locator(f'button[data-day="{day}"]').click()
@@ -341,287 +594,11 @@ async def fetch_site_source(today_dt: datetime, tomorrow_dt: datetime) -> dict[s
 
 
 # ==============================================================================
-# ДЖЕРЕЛО 2: TELEGRAM WEB (ТОЧКОВІ ПРАВКИ ПОВЕРХ БАЗОВОГО ГРАФІКА)
-# ==============================================================================
-
-def parse_time_range(text: str):
-    m = re.search(r'(\d{1,2}):(\d{2})\s*[––\-–]\s*(\d{1,2}):(\d{2})', text)
-    if not m:
-        return None
-    return tuple(map(int, m.groups()))
-
-
-def parse_single_time(text: str):
-    m = re.search(r'(\d{1,2}):(\d{2})', text)
-    if not m:
-        return None
-    return int(m.group(1)), int(m.group(2))
-
-
-def to_minutes(h: int, m: int) -> int:
-    return h * 60 + m
-
-
-def extract_date_str(text: str, today_dt: datetime) -> str | None:
-    m = re.search(r'(\d{2}\.\d{2}\.\d{4})', text)
-    if m:
-        return m.group(1)
-
-    text_low = text.lower()
-    m_ua = re.search(r'\b(\d{1,2})\s+(' + '|'.join(UA_MONTHS.keys()) + r')\b', text_low)
-    if m_ua:
-        day = int(m_ua.group(1))
-        month = UA_MONTHS[m_ua.group(2)]
-        year = today_dt.year
-        if month == 1 and today_dt.month == 12:
-            year += 1
-        elif month == 12 and today_dt.month == 1:
-            year -= 1
-        return f"{day:02d}.{month:02d}.{year}"
-
-    if "на завтра" in text_low:
-        return (today_dt + timedelta(days=1)).strftime("%d.%m.%Y")
-    if "на сьогодні" in text_low:
-        return today_dt.strftime("%d.%m.%Y")
-
-    return None
-
-
-def extract_tg_updated_dt(text: str, fallback_dt: datetime | None, target_date_str: str) -> datetime | None:
-    """
-    Витягує час із рядка виду: "Станом на 08:51 за київським часом".
-    Дату бере з fallback_dt (атрибут datetime поста в Telegram) або з target_date_str.
-    """
-    m = re.search(r'станом\s+на\s+(\d{1,2}):(\d{2})', text.lower())
-    if not m:
-        return fallback_dt
-
-    hour, minute = int(m.group(1)), int(m.group(2))
-    if not (0 <= hour <= 23 and 0 <= minute <= 59):
-        return fallback_dt
-
-    base_date = fallback_dt.date() if fallback_dt is not None else datetime.strptime(target_date_str, "%d.%m.%Y").date()
-    return datetime(base_date.year, base_date.month, base_date.day, hour, minute, tzinfo=TZ_KYIV)
-
-
-def apply_interval(slots: dict[str, str], time_range, value: str = "no") -> None:
-    sh, sm, eh, em = time_range
-    start_slot = 1 if sh == 0 else sh + 1
-    end_h = eh + 1 if em >= 30 else eh
-    end_slot = 1 if end_h == 0 else end_h + 1
-
-    for slot in range(start_slot, end_slot):
-        if 1 <= slot <= 24:
-            slots[str(slot)] = value
-
-    # Не перетираємо 'yes' та 'maybe' на 'first'/'second'
-    if value == "no":
-        if sm != 0 and 1 <= start_slot <= 24:
-            slots[str(start_slot)] = "second" if sm >= 30 else "first"
-        if em != 0:
-            last_slot = 1 if (end_h - 1) == 0 else end_h
-            if 1 <= last_slot <= 24 and not (eh == 23 and em == 59):
-                slots[str(last_slot)] = "first" if em <= 30 else "second"
-
-
-def extract_queues(line: str) -> list[str]:
-    head = line.split("·")[0]
-    return [q for q in re.findall(r'\b([1-6]\.[12])\b', head) if q in QUEUE_KEYS]
-
-
-def parse_post_text(text: str, today_dt: datetime):
-    text = text.replace("\xa0", " ").replace("\u200b", "")
-    text_low = text.lower()
-
-    if "вінницька область" not in text_low:
-        return None, []
-    if "укрзалізниця" in text_low:
-        return None, []
-    if "вінницяобленерго" not in text_low:
-        return None, []
-
-    date_str = extract_date_str(text, today_dt)
-    if not date_str:
-        return None, []
-
-    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
-    actions = []
-    for ln in lines:
-        if not ln.lower().startswith(("черга", "черги")):
-            continue
-        queues = extract_queues(ln)
-        if not queues:
-            continue
-
-        body = ln.split("·", 1)[1].strip() if "·" in ln else ln
-        body_low = body.lower()
-
-        # 1. Випадок: "за графіком відключень не заплановано" (без часу -> весь день "yes")
-        if "не заплановано" in body_low and not parse_time_range(body_low):
-            actions.append((queues, [], (0, 0, 23, 59), "yes"))
-            continue
-
-        main_part = body_low.split("(")[0]
-        new_range = parse_time_range(main_part)
-        if not new_range:
-            continue
-
-        clear_ranges = []
-        m_old_full = re.search(r'раніше\s+(\d{1,2}:\d{2}\s*[––\-–]\s*\d{1,2}:\d{2})', body_low)
-        if m_old_full:
-            r_old = parse_time_range(m_old_full.group(1))
-            if r_old:
-                clear_ranges.append(r_old)
-        else:
-            m_old_from = re.search(r'раніше\s+з\s+(\d{1,2}:\d{2})', body_low)
-            m_old_to = re.search(r'раніше\s+до\s+(\d{1,2}:\d{2})', body_low)
-            nsh, nsm, neh, nem = new_range
-
-            if m_old_from and "скоротил" in body_low:
-                osh, osm = parse_single_time(m_old_from.group(1))
-                if to_minutes(osh, osm) < to_minutes(nsh, nsm):
-                    clear_ranges.append((osh, osm, nsh, nsm))
-            elif m_old_to and "скоротил" in body_low:
-                oeh, oem = parse_single_time(m_old_to.group(1))
-                if to_minutes(neh, nem) < to_minutes(oeh, oem):
-                    clear_ranges.append((neh, nem, oeh, oem))
-
-        # 2. Визначення статусу: скасування -> yes, можливе -> maybe, інакше -> no
-        if "скасувал" in body_low:
-            val = "yes"
-        elif "можливе відключення" in body_low or "можливі відключення" in body_low:
-            val = "maybe"
-        else:
-            val = "no"
-
-        actions.append((queues, clear_ranges, new_range, val))
-
-    return date_str, actions
-
-
-def fetch_tg_posts(url: str) -> list[tuple[str, str, datetime | None]]:
-    sep = "&" if "?" in url else "?"
-    bust_url = f"{url}{sep}_t={int(time.time())}"
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-        "Accept-Language": "uk-UA,uk;q=0.9,en;q=0.8",
-        "Cache-Control": "no-cache",
-        "Pragma": "no-cache",
-    }
-    r = requests.get(bust_url, headers=headers, timeout=20)
-    r.raise_for_status()
-
-    soup = BeautifulSoup(r.text, "html.parser")
-    posts = []
-    for idx, wrap in enumerate(soup.select(".tgme_widget_message_wrap"), start=1):
-        text_el = wrap.select_one(".tgme_widget_message_text")
-        if not text_el:
-            continue
-
-        post_dt = None
-        time_el = wrap.select_one("time[datetime]")
-        if time_el and time_el.get("datetime"):
-            try:
-                post_dt = datetime.fromisoformat(time_el["datetime"].replace("Z", "+00:00")).astimezone(TZ_KYIV)
-            except Exception:
-                post_dt = None
-
-        for br in text_el.find_all("br"):
-            br.replace_with("\n")
-
-        raw = text_el.get_text(" ")
-        lines = [re.sub(r'[ \t]+', ' ', ln).strip() for ln in raw.splitlines()]
-        text = "\n".join(ln for ln in lines if ln)
-        posts.append((f"#{idx}", text, post_dt))
-
-    return posts
-
-
-def fetch_tg_source(today_dt: datetime, tomorrow_dt: datetime, base_by_ts: dict[str, dict]) -> dict[str, dict]:
-    """
-    Парсить пости Telegram. Якщо для дати є базовий графік із SITE (у base_by_ts),
-    накладає правки з Telegram поверх нього (лише ті пости, які не старіші за SITE).
-    """
-    if not TG_URL:
-        log("⚠️ [TG] SOURCE_TG_URL не задано — пропускаю Telegram")
-        return {}
-
-    result: dict[str, dict] = {}
-    today_str = today_dt.strftime("%d.%m.%Y")
-    tomorrow_str = tomorrow_dt.strftime("%d.%m.%Y")
-    date_to_ts = {
-        today_str: str(int(today_dt.timestamp())),
-        tomorrow_str: str(int(tomorrow_dt.timestamp())),
-    }
-
-    by_date = {}
-    for d_str, ts_key in date_to_ts.items():
-        if ts_key in base_by_ts and base_by_ts[ts_key].get("data"):
-            by_date[d_str] = copy.deepcopy(base_by_ts[ts_key]["data"])
-        else:
-            by_date[d_str] = {QUEUE_TO_GPV[q]: empty_day() for q in QUEUE_KEYS}
-
-    latest_dt: dict[str, datetime | None] = {today_str: None, tomorrow_str: None}
-    applied: dict[str, int] = {today_str: 0, tomorrow_str: 0}
-
-    log("📥 [TG] Отримую записи...")
-    try:
-        posts = fetch_tg_posts(TG_URL)
-        log(f"  [TG] Завантажено записів: {len(posts)}")
-
-        for tag, text, post_dt in posts:
-            clean_text = text.replace("\xa0", " ").replace("\u200b", "")
-            date_str, actions = parse_post_text(clean_text, today_dt)
-            if not date_str or not actions or date_str not in by_date:
-                continue
-
-            ts_key = date_to_ts[date_str]
-            upd_dt = extract_tg_updated_dt(clean_text, post_dt, date_str)
-            site_ts = base_by_ts.get(ts_key, {}).get("updated_at", 0)
-
-            # Якщо маємо базовий графік із сайту і пост у TG старіший — не накладаємо його
-            if site_ts and upd_dt is not None and int(upd_dt.timestamp()) < site_ts:
-                log(
-                    f"  [TG] Пропущено {tag} ({date_str}): "
-                    f"tg={upd_dt.strftime('%H:%M')} < site={datetime.fromtimestamp(site_ts, TZ_KYIV).strftime('%H:%M')}"
-                )
-                continue
-
-            for queues, clear_ranges, new_range, val in actions:
-                for q in queues:
-                    gpv_key = QUEUE_TO_GPV[q]
-                    for cr in clear_ranges:
-                        apply_interval(by_date[date_str][gpv_key], cr, "yes")
-                    apply_interval(by_date[date_str][gpv_key], new_range, val)
-
-            applied[date_str] += 1
-            if upd_dt is not None:
-                if latest_dt[date_str] is None or upd_dt > latest_dt[date_str]:
-                    latest_dt[date_str] = upd_dt
-
-        for d_str, ts_key in date_to_ts.items():
-            if applied[d_str] > 0 and latest_dt[d_str] is not None:
-                dt_obj = latest_dt[d_str]
-                result[ts_key] = {
-                    "updated_at": int(dt_obj.timestamp()),
-                    "updated_str": dt_obj.strftime("%d.%m.%Y %H:%M"),
-                    "data": by_date[d_str],
-                }
-                log(f"  ✅ [TG] {d_str} ({ts_key}): {applied[d_str]} постів, оновлено {dt_obj.strftime('%d.%m.%Y %H:%M')}")
-            else:
-                log(f"  ℹ️ [TG] {d_str} ({ts_key}): актуальних постів немає")
-    except Exception as e:
-        log(f"❌ [TG] Помилка парсингу Telegram: {e}")
-
-    return result
-
-
-# ==============================================================================
-# ОБ'ЄДНАННЯ ТА ВИБІР СВІЖІШОГО ДЖЕРЕЛА
+# ГОЛОВНА ЛОГІКА: TELEGRAM ОСНОВНИЙ, САЙТ — FALLBACK
 # ==============================================================================
 
 async def main() -> None:
-    log("🔌 GPV ВОЕ ВІННИЦЯ — Dual-Source Sync")
+    log("🔌 GPV ВОЕ ВІННИЦЯ — TG-First Sync (Site fallback)")
     now_kyiv = datetime.now(TZ_KYIV)
     today_dt = day_start_dt(0)
     tomorrow_dt = day_start_dt(1)
@@ -631,18 +608,27 @@ async def main() -> None:
     cache = load_cache()
     prev_out = load_previous_data()
 
-    site_fresh = await fetch_site_source(today_dt, tomorrow_dt)
-    for ts_key, entry in site_fresh.items():
-        old = cache["site"].get(ts_key)
-        if not old or entry["updated_at"] >= old.get("updated_at", 0):
-            cache["site"][ts_key] = entry
-
-    # Накладаємо свіжі правки Telegram поверх базового графіка SITE
-    tg_fresh = fetch_tg_source(today_dt, tomorrow_dt, cache["site"])
+    # 1. Спочатку парсимо Telegram (основне джерело)
+    tg_fresh = fetch_tg_source(today_dt, tomorrow_dt)
     for ts_key, entry in tg_fresh.items():
-        old = cache["tg"].get(ts_key)
-        if not old or entry["updated_at"] >= old.get("updated_at", 0):
-            cache["tg"][ts_key] = entry
+        cache["tg"][ts_key] = entry
+
+    # 2. Визначаємо, для яких днів Telegram не дав даних (ані свіжих, ані в кеші)
+    missing_days: list[str] = []
+    if today_ts not in tg_fresh and today_ts not in cache["tg"]:
+        missing_days.append("today")
+    if tomorrow_ts not in tg_fresh and tomorrow_ts not in cache["tg"]:
+        missing_days.append("tomorrow")
+
+    # 3. Запускаємо сайт лише як fallback для відсутніх днів
+    if missing_days:
+        site_fresh = await fetch_site_source(today_dt, tomorrow_dt, days_to_fetch=missing_days)
+        for ts_key, entry in site_fresh.items():
+            old = cache["site"].get(ts_key)
+            if not old or entry["updated_at"] >= old.get("updated_at", 0):
+                cache["site"][ts_key] = entry
+    else:
+        log("✅ [TG] Усі потрібні дні є в Telegram — сайт не викликаємо")
 
     keep_keys = {today_ts, tomorrow_ts}
     cache["site"] = {k: v for k, v in cache["site"].items() if k in keep_keys}
@@ -654,21 +640,16 @@ async def main() -> None:
     best_updated_str = now_kyiv.strftime("%d.%m.%Y %H:%M")
 
     for ts_key, label in ((today_ts, "СЬОГОДНІ"), (tomorrow_ts, "ЗАВТРА")):
-        cand_site = cache["site"].get(ts_key)
         cand_tg = cache["tg"].get(ts_key)
+        cand_site = cache["site"].get(ts_key)
 
         winner_name = None
         winner = None
 
-        if cand_site and cand_tg:
-            if cand_tg["updated_at"] > cand_site["updated_at"]:
-                winner_name, winner = "SITE+TG", cand_tg
-            else:
-                winner_name, winner = "SITE", cand_site
-        elif cand_site:
-            winner_name, winner = "SITE", cand_site
-        elif cand_tg:
+        if cand_tg:
             winner_name, winner = "TG", cand_tg
+        elif cand_site:
+            winner_name, winner = "SITE (fallback)", cand_site
 
         if winner is not None:
             final_data[ts_key] = winner["data"]
@@ -711,6 +692,6 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Dual-source parser for Vinnytsiaoblenerho")
+    parser = argparse.ArgumentParser(description="TG-first dual-source parser for Vinnytsiaoblenerho")
     parser.parse_args()
     asyncio.run(main())
