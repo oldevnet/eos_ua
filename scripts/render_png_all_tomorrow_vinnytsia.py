@@ -4,6 +4,7 @@ Schedule PNG Renderer - таблиця усіх груп на завтра (ав
 Рахує зміни відносно ОСТАННЬОГО опублікованого графіка на завтрашню дату:
 - Червона рамка: додалося відключення ("Більше відключень")
 - Зелена рамка: скасовано/зменшено відключення ("Менше відключень")
+- Статус 'maybe' відображається так само, як підтверджене відключення ('no')
 """
 
 import json
@@ -22,7 +23,7 @@ except ImportError:
     print("ERROR: pip install matplotlib")
     sys.exit(1)
 
-TEMPLATE_VERSION = "v3-all-tomorrow-last-diff"
+TEMPLATE_VERSION = "v4-all-tomorrow-maybe-as-no"
 
 # Авторська палітра кольорів
 BG_COLOR = '#FAF9F6'          # Теплий світлий фон полотна
@@ -87,7 +88,7 @@ def save_last_state(hash_dir, state_data):
 
 
 def outage_minutes(state):
-    if state == 'no':
+    if state in ('no', 'maybe'):
         return 60
     if state in ('first', 'second'):
         return 30
@@ -114,8 +115,6 @@ def compute_group_diffs(current_slots, previous_slots):
             diffs[key] = 'more'
         elif cur_min < prev_min:
             diffs[key] = 'less'
-        else:
-            diffs[key] = 'more'
 
     return diffs
 
@@ -183,7 +182,7 @@ def draw_outage_icon(ax, cx, cy, size, state, zorder=5):
     line_p2 = (cx + d, cy + d)
     lw = 1.9
 
-    if state == 'no':
+    if state in ('no', 'maybe'):
         poly = Polygon(scaled_bolt, closed=True, facecolor=BOLT_OFF, edgecolor='none', zorder=zorder)
         ax.add_patch(poly)
         ax.plot([line_p1[0], line_p2[0]], [line_p1[1], line_p2[1]],
@@ -249,7 +248,7 @@ def render_all_tomorrow_schedules(json_path, out_path=None):
 
     # Перевіряємо, чи вже опубліковані реальні відключення на завтра (а не заглушка з усіх 'yes')
     has_real_tomorrow = any(
-        any(v in ('no', 'first', 'second') for v in tomorrow_data.get(gkey, {}).values())
+        any(v in ('no', 'maybe', 'first', 'second') for v in tomorrow_data.get(gkey, {}).values())
         for gkey in gpv_keys
     )
 
@@ -430,7 +429,7 @@ def render_all_tomorrow_schedules(json_path, out_path=None):
             ax.add_patch(base_rect)
             base_rect.set_clip_path(table_clip)
 
-            if state == 'no':
+            if state in ('no', 'maybe'):
                 fill = Rectangle((sx, ry), cell_w, row_h, facecolor=CELL_OUTAGE, edgecolor='none', zorder=2)
                 ax.add_patch(fill)
                 fill.set_clip_path(table_clip)
@@ -443,8 +442,9 @@ def render_all_tomorrow_schedules(json_path, out_path=None):
                 ax.add_patch(fill)
                 fill.set_clip_path(table_clip)
 
-            if state in ('no', 'first', 'second'):
-                draw_outage_icon(ax, sx + cell_w / 2, ry + row_h / 2, size=0.66, state=state, zorder=5)
+            if state in ('no', 'maybe', 'first', 'second'):
+                icon_state = 'no' if state == 'maybe' else state
+                draw_outage_icon(ax, sx + cell_w / 2, ry + row_h / 2, size=0.66, state=icon_state, zorder=5)
 
         if row_idx > 0:
             line_h, = ax.plot([tx, tx + table_w], [ry, ry], color=BORDER_COLOR, linewidth=0.85, zorder=3)
